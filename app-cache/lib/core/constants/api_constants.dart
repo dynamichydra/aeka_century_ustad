@@ -16,12 +16,6 @@ class TApiConstants {
   static const String searchSimilar = '/search/similar';
   static const String searchText = '/search/text';
   static const String trendingProducts = '/product/trending';
-  static const String tryOn =
-      'https://decor-studio-api.centuryply.com/tryon';
-  static const String tryOnV2 =
-      'https://decor-studio-api.centuryply.com/tryon-v2';
-  static const String tryOnV3 =
-      'https://decor-studio-api.centuryply.com/tryon-v3';
 
   static const String tryOnV4 =
       'https://decor-studio-api.centuryply.com/tryon/generate';

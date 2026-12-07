@@ -40,10 +40,8 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
   File? _currentFile;
   String? _currentAsset;
   SelectedImageData? _currentSelection;
-  List<SelectedImageData> _exploreImages = [];
   final List<SelectedImageData> _history = [];
   bool _isImageLoading = false;
-  bool _isLoading = false;
 
   String? _currentApplicationType;
   final PreviewService _previewService = PreviewService();
@@ -95,7 +93,6 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
       await FileImage(widget.imageFile).evict();
     } catch (_) {}
     await _hydrateCurrentSelectionFromDb();
-    await _loadExploreImages();
     _refreshSimilarProducts();
   }
 
@@ -117,9 +114,6 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
     if (_history.isEmpty) return;
     final previous = _history.removeLast();
 
-    setState(() {
-      _isLoading = true;
-    });
 
     try {
       final resolved = await _resolvePreviewImage(previous);
@@ -130,15 +124,11 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
           _currentFile = resolved.file;
           _currentAsset = resolved.assetPath;
           _isImageLoading = false;
-          _isLoading = false;
         });
         _refreshSimilarProducts();
       }
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Could not load previous image: $e')));
@@ -173,25 +163,11 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
     }
   }
 
-  Future<void> _loadExploreImages() async {
-    final owner = CurrentUser.ownerId;
-    final allImages = await SelectedImagesRepository.getAllImages();
-
-    if (mounted && CurrentUser.ownerId == owner) {
-      setState(() {
-        _exploreImages = allImages;
-      });
-    }
-  }
-
   Future<void> _selectExploreImage(SelectedImageData image) async {
     if (_currentSelection != null && _currentSelection!.id != image.id) {
       _pushToHistory();
     }
 
-    setState(() {
-      _isLoading = true;
-    });
 
     try {
       final resolved = await _resolvePreviewImage(image);
@@ -210,15 +186,11 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
           _currentFile = resolved.file;
           _currentAsset = resolved.assetPath;
           _isImageLoading = false;
-          _isLoading = false;
         });
         _refreshSimilarProducts();
       }
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Could not load image: $e')));
@@ -228,9 +200,6 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
 
   Future<void> _selectNetworkProduct(ProductImageModel product) async {
     final owner = CurrentUser.ownerId;
-    setState(() {
-      _isLoading = true;
-    });
 
     try {
       final imageId = product.itemId ?? product.furnitureId ?? product.id;
@@ -276,7 +245,6 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
           _currentFile = file;
           _currentAsset = null;
           _isImageLoading = false;
-          _isLoading = false;
         });
         _refreshSimilarProducts();
 
@@ -290,9 +258,6 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Error downloading image: $e')));
@@ -322,10 +287,6 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
     final file = File('${tempDir.path}/$fileName');
     await file.writeAsBytes(selectedImage.imageData);
     return _ResolvedPreviewImage(file: file);
-  }
-
-  Future<void> _handleEdit() async {
-    await _handleEditRoute(AppRoutes.imageEdit);
   }
 
   Future<void> _handleScrollEdit() async {

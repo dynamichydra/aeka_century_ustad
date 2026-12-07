@@ -3,14 +3,11 @@ import 'dart:io';
 import 'package:image/image.dart' as img;
 import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/cubit/home/home_cubit.dart';
-import 'package:century_ai/features/camera_pages/presentation/widgets/upload_loader_dialog.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:century_ai/common/widgets/exterior_interior/exterior_interior.dart';
 import 'package:century_ai/common/widgets/horizontal_icon_grid/circular_icon_item.dart';
 import 'package:century_ai/cubit/products/products_cubit.dart';
 import 'package:century_ai/cubit/products/products_state.dart';
-import 'package:century_ai/db/repositories/selected_images_repository.dart';
-import 'package:century_ai/db/models/selected_image_data.dart';
 import 'package:century_ai/db/db_core.dart';
 import 'package:century_ai/features/home/presentation/widgets/home_drawer.dart';
 import 'package:century_ai/core/constants/image_strings.dart';
@@ -556,7 +553,6 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     final List<ProductImageModel> displayProducts = productsState.products;
     final quickProducts = _resolveQuickProducts(homeState.selectedIndex);
 
-    final bool isCategorySelected = _selectedCategory != null;
 
     final Widget headerWidget = Column(
       crossAxisAlignment: CrossAxisAlignment.start,

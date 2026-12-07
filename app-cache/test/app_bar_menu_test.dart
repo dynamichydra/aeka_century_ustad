@@ -17,11 +17,7 @@ void main() {
               path: AppRoutes.tips,
               builder: (context, state) => const CameraTipsPage(),
             ),
-            for (final route in [
-              AppRoutes.home,
-              AppRoutes.home2,
-              AppRoutes.heart,
-            ])
+            for (final route in [AppRoutes.home, AppRoutes.heart])
               GoRoute(
                 path: route,
                 builder: (context, state) => const SizedBox.expand(),
@@ -69,7 +65,7 @@ void main() {
     await tester.tap(find.text('Home'));
     await tester.pumpAndSettle();
 
-    for (final path in [AppRoutes.heart, '${AppRoutes.home2}?source=test']) {
+    for (final path in [AppRoutes.heart, '${AppRoutes.heart}?source=test']) {
       router.go(path);
       await tester.pumpAndSettle();
       await openMenu();

@@ -1,9 +1,6 @@
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 class HomeService {
-  final Dio _dio = Dio();
-
   Future<void> filterProducts({
     required String query,
     required bool isExterior,
@@ -21,14 +18,6 @@ class HomeService {
     };
 
     print("Request Parameters: $params");
-    // try {
-    //   final response = await _dio.get(
-    //     'my api', // Dummy endpoint
-    //     queryParameters: params,
-    //   );
-    // } catch (e) {
-    //   debugPrint("API Call skipped/failed (Expected for dummy): $e");
-    // }
     debugPrint("-----------------------------------");
   }
 }

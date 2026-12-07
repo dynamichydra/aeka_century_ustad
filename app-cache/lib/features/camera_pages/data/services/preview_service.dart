@@ -1,9 +1,6 @@
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 class PreviewService {
-  final Dio _dio = Dio();
-
   Future<void> logPreviewDetails({
     required String imageCategory,
     required String subCategory,
@@ -22,14 +19,6 @@ class PreviewService {
 
     print("Request Parameters: $params");
 
-    // try {
-    //   final response = await _dio.post(
-    //     'my api endpoint', // Dummy endpoint
-    //     data: params,
-    //   );
-    // } catch (e) {
-    //   debugPrint("API Call skipped/failed (Expected for dummy): $e");
-    // }
 
     debugPrint("-----------------------------------");
   }

@@ -1,5 +1,4 @@
 import 'dart:ui';
-import 'dart:math' as math;
 
 class CoordinateMapper {
   const CoordinateMapper();

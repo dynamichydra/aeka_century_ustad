@@ -313,108 +313,6 @@ class ApiService {
     return response.data as List<dynamic>;
   }
 
-  Future<List<int>> tryOnFurniture({
-    required File roomImage,
-    required File patternImage,
-    required int left,
-    required int top,
-    required int right,
-    required int bottom,
-  }) async {
-    // Ensure files exist before proceeding
-    if (!await roomImage.exists()) {
-      throw Exception('Room image file does not exist at path: ${roomImage.path}');
-    }
-    if (!await patternImage.exists()) {
-      throw Exception('Pattern image file does not exist at path: ${patternImage.path}');
-    }
-
-    final processedRoomImage = await ImagePreprocessor.preprocessImage(roomImage);
-    final processedPatternImage = await ImagePreprocessor.preprocessImage(patternImage);
-
-    String roomFileName = processedRoomImage.path.split('/').last;
-    String patternFileName = processedPatternImage.path.split('/').last;
-
-    FormData formData = FormData.fromMap({
-      "room_image": await MultipartFile.fromFile(
-        processedRoomImage.path,
-        filename: roomFileName,
-      ),
-      "pattern_image": await MultipartFile.fromFile(
-        processedPatternImage.path,
-        filename: patternFileName,
-      ),
-      "left": left.toString(),
-      "top": top.toString(),
-      "right": right.toString(),
-      "bottom": bottom.toString(),
-    });
-
-
-    final response = await _dio.post(
-      TApiConstants.tryOn,
-      data: formData,
-      options: Options(
-        responseType: ResponseType.bytes,
-        contentType: 'multipart/form-data',
-      ),
-    );
-
-
-    return response.data as List<int>;
-  }
-
-  Future<Map<String, dynamic>> tryOnFurnitureV2({
-    required File roomImage,
-    required File patternImage,
-    required int left,
-    required int top,
-    required int right,
-    required int bottom,
-  }) async {
-    if (!await roomImage.exists()) {
-      throw Exception('Room image file does not exist at path: ${roomImage.path}');
-    }
-    if (!await patternImage.exists()) {
-      throw Exception('Pattern image file does not exist at path: ${patternImage.path}');
-    }
-
-    final processedRoomImage = await ImagePreprocessor.preprocessImage(roomImage);
-    final processedPatternImage = await ImagePreprocessor.preprocessImage(patternImage);
-
-    String roomFileName = processedRoomImage.path.split('/').last;
-    String patternFileName = processedPatternImage.path.split('/').last;
-
-    FormData formData = FormData.fromMap({
-      "room_image": await MultipartFile.fromFile(
-        processedRoomImage.path,
-        filename: roomFileName,
-      ),
-      "pattern_image": await MultipartFile.fromFile(
-        processedPatternImage.path,
-        filename: patternFileName,
-      ),
-      "x1": left.toString(),
-      "y1": top.toString(),
-      "x2": right.toString(),
-      "y2": bottom.toString(),
-    });
-
-
-    final response = await _dio.post(
-      TApiConstants.tryOnV3,
-      data: formData,
-      options: Options(
-        responseType: ResponseType.json,
-        contentType: 'multipart/form-data',
-      ),
-    );
-
-
-    return response.data as Map<String, dynamic>;
-  }
-
-
   Future<List<int>> tryOnFurnitureV4({
     required File roomImage,
     required File patternImage,
@@ -498,36 +396,6 @@ class ApiService {
     return response.data;
   }
 
-  // --- Legacy / Dummy API (from dummyjson.com) ---
-  // Note: These might fail if TApiConstants.baseUrl is set to the new furniture API.
-
-  Future<Map<String, dynamic>> requestOtp(String phone) async {
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    return {
-      'success': true,
-      'phone': phone,
-      'otp': '1234',
-      'message': 'Dummy OTP sent',
-    };
-  }
-
-  Future<Map<String, dynamic>> verifyOtp({
-    required String phone,
-    required String otp,
-  }) async {
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    if (otp.trim() != '1234') {
-      throw Exception('Invalid OTP. Use 1234 for dummy flow.');
-    }
-
-    return {
-      'token': 'dummy-token-${DateTime.now().millisecondsSinceEpoch}',
-      'refreshToken': 'dummy-refresh-token',
-      'userId': 1,
-      'phone': phone,
-    };
-  }
-
   Future<Map<String, dynamic>> getUserById(int id) async {
     final response = await _dio.get('${TApiConstants.users}/$id');
     return (response.data as Map).cast<String, dynamic>();
@@ -542,20 +410,6 @@ class ApiService {
       data: payload,
     );
     return (response.data as Map).cast<String, dynamic>();
-  }
-
-  Future<List<dynamic>> getProducts({
-    int limit = 20,
-    int skip = 0,
-    int? page,
-  }) async {
-    final queryParams = {'limit': limit, 'skip': skip};
-    final response = await _dio.get(
-      TApiConstants.products,
-      queryParameters: queryParams,
-    );
-    final data = (response.data as Map).cast<String, dynamic>();
-    return (data['products'] as List?) ?? <dynamic>[];
   }
 
   Future<Map<String, dynamic>> getProductsPage({
@@ -573,19 +427,6 @@ class ApiService {
     return (response.data as Map).cast<String, dynamic>();
   }
 
-  Future<List<dynamic>> getProductsByPage({
-    int limit = 20,
-    int page = 1,
-  }) async {
-    final queryParams = {'limit': limit, 'skip': (page - 1) * limit};
-    final response = await _dio.get(
-      TApiConstants.products,
-      queryParameters: queryParams,
-    );
-    final data = (response.data as Map).cast<String, dynamic>();
-    return (data['products'] as List?) ?? <dynamic>[];
-  }
-
   Future<List<dynamic>> getPosts({int limit = 10}) async {
     final response = await _dio.get(
       TApiConstants.posts,
@@ -593,11 +434,6 @@ class ApiService {
     );
     final data = (response.data as Map).cast<String, dynamic>();
     return (data['posts'] as List?) ?? <dynamic>[];
-  }
-
-  // Legacy method for old repository usage.
-  Future<List<dynamic>> fetchPeople() async {
-    return getProducts(limit: 20, skip: 0);
   }
 
   Future<Map<String, dynamic>> submitTryOnFeedback({
