@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("com.google.gms.google-services") apply false
@@ -7,6 +9,45 @@ plugins {
 
 if (file("google-services.json").isFile) {
     apply(plugin = "com.google.gms.google-services")
+}
+
+val signingProperties = Properties().apply {
+    val propertiesFile = rootProject.file("key.properties")
+    if (propertiesFile.isFile) propertiesFile.inputStream().use { load(it) }
+}
+
+fun releaseSigningValue(environmentName: String, propertyName: String): String? =
+    providers.environmentVariable(environmentName).orNull?.takeIf { it.isNotBlank() }
+        ?: signingProperties.getProperty(propertyName)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath = releaseSigningValue("CENTURY_ANDROID_KEYSTORE", "storeFile")
+val releaseStorePassword = releaseSigningValue("CENTURY_ANDROID_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias = releaseSigningValue("CENTURY_ANDROID_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = releaseSigningValue("CENTURY_ANDROID_KEY_PASSWORD", "keyPassword")
+
+val verifyReleaseSigningConfiguration = tasks.register("verifyReleaseSigningConfiguration") {
+    doLast {
+        check(
+            releaseStorePath != null &&
+                releaseStorePassword != null &&
+                releaseKeyAlias != null &&
+                releaseKeyPassword != null
+        ) {
+            "Android release signing is required. Set android/key.properties or the CENTURY_ANDROID signing environment variables."
+        }
+        check(rootProject.file(releaseStorePath).isFile) {
+            "The configured Android release keystore does not exist."
+        }
+        check(!releaseKeyAlias.equals("androiddebugkey", ignoreCase = true)) {
+            "The Android debug key cannot sign a release."
+        }
+    }
+}
+
+tasks.matching {
+    it.name in setOf("validateSigningRelease", "packageRelease", "packageReleaseBundle", "signReleaseBundle")
+}.configureEach {
+    dependsOn(verifyReleaseSigningConfiguration)
 }
 
 @Suppress("DEPRECATION")
@@ -30,6 +71,15 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = releaseStorePath?.let { rootProject.file(it) }
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
+
     buildTypes {
         release {
             // Enable code shrinking, obfuscation, and optimization.
@@ -39,15 +89,17 @@ android {
             
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
     lint {
         checkReleaseBuilds = false
     }
+}
+
+dependencies {
+    implementation("com.google.android.material:material:1.13.0")
 }
 
 kotlin {
