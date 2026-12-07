@@ -5109,14 +5109,14 @@ class _ImageEditPageState extends State<ImageEditPage>
     return Builder(
       builder: (context) {
         return Container(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          decoration: const BoxDecoration(color: Colors.transparent),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Row(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 288),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                spacing: 8,
                 children: [
-                  const SizedBox(width: 50),
                   Container(
                     width: buttonHeight,
                     height: buttonHeight,
@@ -5136,61 +5136,61 @@ class _ImageEditPageState extends State<ImageEditPage>
                       },
                     ),
                   ),
-                  const Spacer(),
+                  Flexible(
+                    child: SizedBox(
+                      width: 120,
+                      height: buttonHeight,
+                      child: BlocBuilder<ImageEditCubit, ImageEditState>(
+                        builder: (context, state) {
+                          final bool isApplying =
+                              state.isApplyLoading ||
+                              _isPrecaching ||
+                              _isUploading ||
+                              state.isGenerating;
+                          final bool hasResult =
+                              state.currentGeneratedImage != null &&
+                              _hasNewUnappliedEdit;
+
+                          final disabled = isApplying ||
+                              !hasResult ||
+                              _usedCredits == FinalSaveCredits.limit;
+                          return ElevatedButton(
+                            onPressed: disabled
+                                ? null
+                                : _finalizeEdit,
+                            style: ElevatedButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              backgroundColor: Colors.white,
+                              foregroundColor: Colors.black,
+                              elevation: 0,
+                              disabledBackgroundColor: Colors.grey[100],
+                              disabledForegroundColor: Colors.black26,
+                              side: BorderSide(
+                                color: disabled
+                                    ? Colors.transparent
+                                    : Colors.black12,
+                                width: 1,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(25),
+                              ),
+                            ),
+                            child: const Text(
+                              "Apply",
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
                   CreditUsageButton(used: _usedCredits, size: buttonHeight),
-                  const SizedBox(width: 50),
                 ],
               ),
-              SizedBox(
-                width: 120,
-                height: buttonHeight,
-                child: BlocBuilder<ImageEditCubit, ImageEditState>(
-                  builder: (context, state) {
-                    final bool isApplying =
-                        state.isApplyLoading ||
-                        _isPrecaching ||
-                        _isUploading ||
-                        state.isGenerating;
-                    final bool hasResult =
-                        state.currentGeneratedImage != null &&
-                        _hasNewUnappliedEdit;
-
-                    final disabled = isApplying ||
-                        !hasResult ||
-                        _usedCredits == FinalSaveCredits.limit;
-                    return ElevatedButton(
-                      onPressed: disabled
-                          ? null
-                          : _finalizeEdit,
-                      style: ElevatedButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.black,
-                        elevation: 0,
-                        disabledBackgroundColor: Colors.grey[100],
-                        disabledForegroundColor: Colors.black26,
-                        side: BorderSide(
-                          color: disabled
-                              ? Colors.transparent
-                              : Colors.black12,
-                          width: 1,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(25),
-                        ),
-                      ),
-                      child: const Text(
-                        "Apply",
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
+            ),
           ),
         );
       },

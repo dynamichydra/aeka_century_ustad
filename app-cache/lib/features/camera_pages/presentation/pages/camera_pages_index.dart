@@ -16,6 +16,7 @@ import 'package:century_ai/cubit/upload/upload_cubit.dart';
 import 'package:century_ai/db/models/selected_image_data.dart';
 import 'package:century_ai/db/repositories/selected_images_repository.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
 import 'package:get_storage/get_storage.dart';
@@ -487,10 +488,17 @@ class CameraPagesIndex extends StatefulWidget {
 //   }
 // }
 
-class _CameraPagesIndexState extends State<CameraPagesIndex> {
+class _CameraPagesIndexState extends State<CameraPagesIndex>
+    with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   CameraController? _controller;
   bool _isReady = false;
+  bool _initializingCamera = false;
+  bool _cameraPaused = false;
+  bool _cameraPermissionDenied = false;
+  String? _cameraError;
+  Future<void>? _cameraRelease;
+
   final double _bottomBarHeight = 140;
 
   bool _isImageTaken = false;
@@ -508,6 +516,7 @@ class _CameraPagesIndexState extends State<CameraPagesIndex> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
       DeviceOrientation.portraitDown,
@@ -526,6 +535,7 @@ class _CameraPagesIndexState extends State<CameraPagesIndex> {
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final box = GetStorage();
       final bool dontShow = box.read<bool>('dont_show_camera_tips') ?? false;
       if (!dontShow) {
@@ -534,43 +544,94 @@ class _CameraPagesIndexState extends State<CameraPagesIndex> {
     });
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _cameraPaused = true;
+      if (_isReady) {
+        setState(() => _isReady = false);
+        _cameraRelease = _releaseCamera();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _cameraPaused = false;
+      if (_cameraError == null) unawaited(_initCamera());
+    }
+  }
+
+  Future<void> _releaseCamera() async {
+    final controller = _controller;
+    _controller = null;
+    try {
+      await controller?.dispose();
+    } catch (error) {
+      debugPrint('Could not release the camera: $error');
+    }
+  }
+
   Future<void> _initCamera() async {
-    final cameras = await availableCameras();
-
-    _controller = CameraController(
-      cameras.first,
-      ResolutionPreset.high,
-      enableAudio: false,
-    );
-
-    await _controller!.initialize();
-    if (!mounted) return;
+    if (_initializingCamera || _isReady || _cameraPaused) return;
+    _initializingCamera = true;
+    setState(() {
+      _cameraError = null;
+      _cameraPermissionDenied = false;
+    });
 
     try {
-      await _controller!.unlockCaptureOrientation();
-    } catch (e) {
-      debugPrint('Error unlocking capture orientation: $e');
-    }
+      await _cameraRelease;
+      _cameraRelease = null;
+      if (!mounted || _cameraPaused) return;
 
-    // Get zoom ranges
-    try {
-      _minZoomLevel = await _controller!.getMinZoomLevel();
-      _maxZoomLevel = await _controller!.getMaxZoomLevel();
-    } catch (e) {
-      debugPrint('Error getting zoom levels: $e');
-    }
+      final cameras = await availableCameras();
+      if (!mounted || _cameraPaused) return;
+      if (cameras.isEmpty) {
+        setState(() => _cameraError = 'No camera is available on this device.');
+        return;
+      }
 
-    // Set initial flash mode on the controller
-    try {
-      await _controller!.setFlashMode(
-        _flashMode == FlashMode.always ? FlashMode.torch : _flashMode,
+      final controller = CameraController(
+        cameras.first,
+        ResolutionPreset.high,
+        enableAudio: false,
       );
-      _selectedFlashMode = _flashMode;
-    } catch (e) {
-      debugPrint('Error setting initial flash mode: $e');
-    }
+      _controller = controller;
+      await controller.initialize();
+      if (!mounted || _cameraPaused) return;
 
-    setState(() => _isReady = true);
+      try {
+        await controller.unlockCaptureOrientation();
+        _minZoomLevel = await controller.getMinZoomLevel();
+        _maxZoomLevel = await controller.getMaxZoomLevel();
+        _currentZoomLevel = _minZoomLevel;
+        await controller.setFlashMode(
+          _flashMode == FlashMode.always ? FlashMode.torch : _flashMode,
+        );
+        _selectedFlashMode = _flashMode;
+      } on CameraException catch (error) {
+        debugPrint('Could not configure camera options: ${error.code}');
+      }
+
+      if (mounted && !_cameraPaused) setState(() => _isReady = true);
+    } catch (error) {
+      if (!mounted) return;
+      final code = error is CameraException ? error.code : null;
+      final denied = code == 'CameraAccessDenied' ||
+          code == 'CameraAccessDeniedWithoutPrompt';
+      setState(() {
+        _cameraPermissionDenied = denied;
+        _cameraError = denied
+            ? 'Allow camera access to take a photo.'
+            : code == 'CameraAccessRestricted'
+                ? 'Camera access is restricted on this device.'
+                : 'The camera could not start.';
+      });
+    } finally {
+      if (!_isReady) await _releaseCamera();
+      _initializingCamera = false;
+      // Resume may have arrived while the old initialization was releasing.
+      if (mounted && !_cameraPaused && !_isReady && _cameraError == null) {
+        unawaited(_initCamera());
+      }
+    }
   }
 
   Future<void> _toggleFlash() async {
@@ -625,7 +686,8 @@ class _CameraPagesIndexState extends State<CameraPagesIndex> {
       DeviceOrientation.portraitUp,
     ]);
     _orientationSubscription?.cancel();
-    _controller?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_releaseCamera());
     super.dispose();
   }
 
@@ -804,26 +866,34 @@ class _CameraPagesIndexState extends State<CameraPagesIndex> {
   /// Step 1: just capture + crop, then show for confirmation.
   /// Start upload in background immediately.
   Future<void> _capture() async {
-    if (_controller == null || !_controller!.value.isInitialized) return;
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
 
-    // Capture the UI orientation BEFORE taking the photo.
-    final Orientation screenOrientation = MediaQuery.orientationOf(context);
-
-    final NativeDeviceOrientation deviceOrientation =
-        await NativeDeviceOrientationCommunicator().orientation(
-      useSensor: true,
-    );
-
+    final screenOrientation = MediaQuery.orientationOf(context);
+    final NativeDeviceOrientation deviceOrientation;
+    final XFile file;
     try {
-      // If flash mode is auto, temporarily set to always to force a single flash/blink on capture
-      if (_flashMode == FlashMode.auto) {
-        await _controller!.setFlashMode(FlashMode.always);
-      }
-    } catch (e) {
-      debugPrint('Error setting flash mode for auto blink: $e');
-    }
+      deviceOrientation =
+          await NativeDeviceOrientationCommunicator().orientation(useSensor: true);
+      if (!mounted || _controller != controller) return;
 
-    final XFile file = await _controller!.takePicture();
+      if (_flashMode == FlashMode.auto) {
+        try {
+          await controller.setFlashMode(FlashMode.always);
+        } on CameraException catch (error) {
+          debugPrint('Could not set capture flash: ${error.code}');
+        }
+      }
+      if (!mounted || _controller != controller) return;
+      file = await controller.takePicture();
+    } on CameraException {
+      if (mounted && _controller == controller) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not take a photo')),
+        );
+      }
+      return;
+    }
     File imageFile = File(file.path);
     imageFile = await _fixOrientation(
       imageFile,
@@ -837,11 +907,12 @@ class _CameraPagesIndexState extends State<CameraPagesIndex> {
     setState(() => _isUploading = true);
 
     try {
-      // Turn flash off after taking picture
-      try {
-        await _controller!.setFlashMode(FlashMode.off);
-      } catch (e) {
-        debugPrint('Error turning off flash after capture: $e');
+      if (_controller == controller) {
+        try {
+          await controller.setFlashMode(FlashMode.off);
+        } on CameraException catch (error) {
+          debugPrint('Could not reset capture flash: ${error.code}');
+        }
       }
 
       final croppedFile = imageFile;
@@ -917,9 +988,17 @@ class _CameraPagesIndexState extends State<CameraPagesIndex> {
   }
 
   Future<void> _pickFromGallery() async {
-    final ImagePicker picker = ImagePicker();
-    final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-
+    final XFile? image;
+    try {
+      image = await ImagePicker().pickImage(source: ImageSource.gallery);
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the photo picker')),
+        );
+      }
+      return;
+    }
     if (image == null || !mounted) return;
 
     File imageFile = File(image.path);
@@ -954,6 +1033,7 @@ class _CameraPagesIndexState extends State<CameraPagesIndex> {
       debugPrint('⚠️ Image resize failed, uploading original: $e');
     }
 
+    if (!mounted) return;
     // Start background upload immediately
     context.read<UploadCubit>().startUpload(imageFile);
     // Confirm upload immediately since user selected it from gallery
@@ -979,8 +1059,32 @@ class _CameraPagesIndexState extends State<CameraPagesIndex> {
   Widget build(BuildContext context) {
     if (!_isReady) {
       return Scaffold(
-        backgroundColor: Colors.black,
-        body: Center(child: CircularProgressIndicator()),
+        appBar: AppBar(title: const Text('Camera')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_cameraError == null)
+                  const CircularProgressIndicator()
+                else ...[
+                  Text(_cameraError!, textAlign: TextAlign.center),
+                  TextButton(onPressed: _initCamera, child: const Text('Retry')),
+                  if (_cameraPermissionDenied)
+                    TextButton(
+                      onPressed: openAppSettings,
+                      child: const Text('Open app settings'),
+                    ),
+                ],
+                TextButton(
+                  onPressed: _pickFromGallery,
+                  child: const Text('Choose from gallery'),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
 

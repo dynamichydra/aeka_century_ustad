@@ -80,7 +80,7 @@ class MyApp extends StatelessWidget {
             }
           },
           child: MaterialApp.router(
-            title: 'Century Laminates',
+            title: 'Century Decor Studio',
             debugShowCheckedModeBanner: false,
             themeMode: ThemeMode.light,
             theme: TAppTheme.lightTheme,

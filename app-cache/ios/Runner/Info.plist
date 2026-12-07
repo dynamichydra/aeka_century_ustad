@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Century Laminates</string>
+	<string>Century Decor Studio</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,13 +15,25 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Century Laminates</string>
+	<string>Century Decor Studio</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<!-- Firebase Phone Auth uses the encoded Google App ID for reCAPTCHA. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>app-1-325745485050-ios-6cf4a362066796b416d543</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
@@ -37,18 +49,6 @@
 	     Flutter also routes it into go_router and shows Page Not Found. -->
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
-			<!-- Firebase phone auth reCAPTCHA redirect (encoded GOOGLE_APP_ID) -->
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>app-1-325745485050-ios-a929dfcb6f18b2ba16d543</string>
-			</array>
-		</dict>
-	</array>
 	<!-- Firebase phone auth receives its silent verification push here. -->
 	<key>UIBackgroundModes</key>
 	<array>

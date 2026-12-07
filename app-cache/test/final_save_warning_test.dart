@@ -4,18 +4,46 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('credit button fits the editor toolbar height', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: Center(child: CreditUsageButton(used: 15, size: 40)),
-        ),
-      ),
+  testWidgets('coin pill shows the remaining balance and opens usage', (
+    tester,
+  ) async {
+    const limit = FinalSaveCredits.limit;
+    final ring = find.descendant(
+      of: find.byType(CreditUsageButton),
+      matching: find.byType(CircularProgressIndicator),
     );
 
+    for (final used in [0, limit, limit ~/ 2]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(child: CreditUsageButton(used: used, size: 40)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('${limit - used}'), findsOneWidget);
+      expect(
+        tester.widget<CircularProgressIndicator>(ring).value,
+        used / limit,
+      );
+    }
+
+    final size = tester.getSize(find.byType(CreditUsageButton));
+    expect(size.height, 40);
+    expect(size.width, greaterThan(size.height));
+
+    await tester.tap(find.byType(CreditUsageButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Coin Usage'), findsOneWidget);
     expect(
-      tester.getSize(find.byType(CreditUsageButton)),
-      const Size.square(40),
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
     );
   });
 

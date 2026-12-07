@@ -7,9 +7,9 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:325745485050:android:50519787d32546fd16d543",
+        "mobilesdk_app_id": "1:325745485050:android:faa2b13fdd6dae3116d543",
         "android_client_info": {
-          "package_name": "com.example.century_ai"
+          "package_name": "com.centurydecorstudio"
         }
       },
       "oauth_client": [],

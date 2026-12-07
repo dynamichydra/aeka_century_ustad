@@ -17,7 +17,10 @@ import 'package:flutter/foundation.dart'
 class DefaultFirebaseOptions {
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) {
-      return web;
+      throw UnsupportedError(
+        'DefaultFirebaseOptions have not been configured for web - '
+        'you can reconfigure this by running the FlutterFire CLI again.',
+      );
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
@@ -25,9 +28,15 @@ class DefaultFirebaseOptions {
       case TargetPlatform.iOS:
         return ios;
       case TargetPlatform.macOS:
-        return macos;
+        throw UnsupportedError(
+          'DefaultFirebaseOptions have not been configured for macos - '
+          'you can reconfigure this by running the FlutterFire CLI again.',
+        );
       case TargetPlatform.windows:
-        return windows;
+        throw UnsupportedError(
+          'DefaultFirebaseOptions have not been configured for windows - '
+          'you can reconfigure this by running the FlutterFire CLI again.',
+        );
       case TargetPlatform.linux:
         throw UnsupportedError(
           'DefaultFirebaseOptions have not been configured for linux - '
@@ -40,45 +49,20 @@ class DefaultFirebaseOptions {
     }
   }
 
-  static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'AIzaSyA7C4V3X7uhN-OiSqpsXPZJ3fEHlwz8SFE',
-    appId: '1:325745485050:web:9287b5457f2aa9bd16d543',
-    messagingSenderId: '325745485050',
-    projectId: 'contractor-visualiser-app',
-    authDomain: 'contractor-visualiser-app.firebaseapp.com',
-    storageBucket: 'contractor-visualiser-app.firebasestorage.app',
-  );
-
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyB5gfd6q6kSqQTaysYx2D9TteRlK4QSNNw',
-    appId: '1:325745485050:android:50519787d32546fd16d543',
+    appId: '1:325745485050:android:faa2b13fdd6dae3116d543',
     messagingSenderId: '325745485050',
     projectId: 'contractor-visualiser-app',
     storageBucket: 'contractor-visualiser-app.firebasestorage.app',
-  );
-  static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyAVOp7uOaFhX__MLONdQuBAWF7kag4AZpI',
-    appId: '1:325745485050:ios:a929dfcb6f18b2ba16d543',
-    messagingSenderId: '325745485050',
-    projectId: 'contractor-visualiser-app',
-    storageBucket: 'contractor-visualiser-app.firebasestorage.app',
-    iosBundleId: 'com.example.centuryAi',
-  );
-  static const FirebaseOptions macos = FirebaseOptions(
-    apiKey: 'AIzaSyAVOp7uOaFhX__MLONdQuBAWF7kag4AZpI',
-    appId: '1:325745485050:ios:a929dfcb6f18b2ba16d543',
-    messagingSenderId: '325745485050',
-    projectId: 'contractor-visualiser-app',
-    storageBucket: 'contractor-visualiser-app.firebasestorage.app',
-    iosBundleId: 'com.example.centuryAi',
   );
 
-  static const FirebaseOptions windows = FirebaseOptions(
-    apiKey: 'AIzaSyA7C4V3X7uhN-OiSqpsXPZJ3fEHlwz8SFE',
-    appId: '1:325745485050:web:b23b2d38a625886016d543',
+  static const FirebaseOptions ios = FirebaseOptions(
+    apiKey: 'AIzaSyAVOp7uOaFhX__MLONdQuBAWF7kag4AZpI',
+    appId: '1:325745485050:ios:6cf4a362066796b416d543',
     messagingSenderId: '325745485050',
     projectId: 'contractor-visualiser-app',
-    authDomain: 'contractor-visualiser-app.firebaseapp.com',
     storageBucket: 'contractor-visualiser-app.firebasestorage.app',
+    iosBundleId: 'com.centurydecorstudio',
   );
 }

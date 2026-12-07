@@ -12,7 +12,7 @@ import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:file_picker/file_picker.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 
 class ImageFinalizePage extends StatefulWidget {
@@ -71,9 +71,15 @@ class _ImageFinalizePageState extends State<ImageFinalizePage> {
     if (boundary == null) return null;
 
     final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-    final ByteData? byteData =
-        await image.toByteData(format: ui.ImageByteFormat.png);
-    return byteData?.buffer.asUint8List();
+    try {
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      return byteData?.buffer.asUint8List(
+        byteData.offsetInBytes,
+        byteData.lengthInBytes,
+      );
+    } finally {
+      image.dispose();
+    }
   }
 
   Future<void> _handleShare(BuildContext context) async {
@@ -149,105 +155,68 @@ class _ImageFinalizePageState extends State<ImageFinalizePage> {
     }
   }
 
-  static const String _defaultFolder = '/storage/emulated/0/Century Decor Studio';
+  static const _galleryChannel = MethodChannel('century_ai/design_gallery');
 
-  /// Returns true if the app has the storage permission needed to write
-  /// directly to /storage/emulated/0/… on the running Android version.
-  Future<bool> _ensureStoragePermission() async {
-    // Android 11+ (API 30+) needs MANAGE_EXTERNAL_STORAGE
-    if (await Permission.manageExternalStorage.isGranted) return true;
-
-    // Try requesting it — on Android 11+ this opens a system dialog/settings
-    final statusManage = await Permission.manageExternalStorage.request();
-    if (statusManage.isGranted) return true;
-
-    // Fallback: also try legacy WRITE_EXTERNAL_STORAGE (Android ≤10)
-    final statusWrite = await Permission.storage.request();
-    if (statusWrite.isGranted) return true;
-
-    // Permanently denied — send user to app settings
-    if (statusManage.isPermanentlyDenied || statusWrite.isPermanentlyDenied) {
-      await openAppSettings();
-    }
-    return false;
-  }
-
-  Future<void> _saveToPath({
+  Future<void> _saveDesign({
     required String imageName,
-    required String folderPath,
+    required bool chooseLocation,
   }) async {
     if (_isProcessing) return;
     setState(() => _isProcessing = true);
     try {
-      // iOS has no /storage/emulated/0 and its root is read-only,
-      // so the default folder maps to the Photos library instead.
-      if (Platform.isIOS && folderPath == _defaultFolder) {
+      if (Platform.isIOS && !chooseLocation) {
         await _saveToPhotos();
         return;
       }
 
-      // 1. Ensure we have permission to write outside the app sandbox
-      final hasPermission = await _ensureStoragePermission();
-      if (!hasPermission) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Storage permission denied — cannot save file'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-        return;
-      }
-
-      // 2. Capture the full page (image + laminates + user card)
-      final Uint8List? pngBytes = await _captureFullPage();
+      final pngBytes = await _captureFullPage();
+      if (!mounted) return;
       if (pngBytes == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not capture the design')),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not capture the design')),
+        );
         return;
       }
 
-      // Build final file name
-      String name = imageName.trim();
-      if (name.isEmpty) {
-        name = 'century_design_${DateTime.now().millisecondsSinceEpoch}';
-      }
-      // Always save as .png since we capture a screenshot
-      if (!name.toLowerCase().endsWith('.png')) {
-        // Strip existing image extension if any, then add .png
-        final extPattern = RegExp(r'\.(jpg|jpeg|png)$', caseSensitive: false);
-        name = name.replaceAll(extPattern, '');
-        name = '$name.png';
-      }
+      final stem = imageName
+          .trim()
+          .replaceAll(RegExp(r'[\\/]'), '_')
+          .replaceFirst(RegExp(r'\.(jpg|jpeg|png)$', caseSensitive: false), '')
+          .trim();
+      final name = stem.isEmpty
+          ? 'century_design_${DateTime.now().millisecondsSinceEpoch}.png'
+          : '$stem.png';
 
-      // Create the target directory if it doesn't exist
-      final dir = Directory(folderPath);
-      if (!await dir.exists()) {
-        await dir.create(recursive: true);
+      // When MediaStore is unavailable on older Android, use the system
+      // document picker, which grants access to the selected file only.
+      final savedToGallery = Platform.isAndroid &&
+          !chooseLocation &&
+          await _galleryChannel.invokeMethod<bool>('savePng', {
+                'name': name,
+                'bytes': pngBytes,
+              }) ==
+              true;
+      if (!mounted) return;
+      if (!savedToGallery) {
+        final saved = await FilePicker.platform.saveFile(
+          fileName: name,
+          type: FileType.image,
+          allowedExtensions: const ['png'],
+          bytes: pngBytes,
+        );
+        if (saved == null) return;
       }
-
-      // Write the file directly
-      final targetFile = File(p.join(folderPath, name));
-      await targetFile.writeAsBytes(pngBytes, flush: true);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Image Saved'),
-            backgroundColor: Colors.green,
-            duration: const Duration(seconds: 3),
-          ),
+          const SnackBar(content: Text('Image saved')),
         );
       }
-    } catch (e) {
-      debugPrint('Save error: $e');
+    } catch (error) {
+      debugPrint('Could not save design: $error');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error saving: $e')),
+          const SnackBar(content: Text('Could not save the design')),
         );
       }
     } finally {
@@ -302,15 +271,12 @@ class _ImageFinalizePageState extends State<ImageFinalizePage> {
     }
   }
 
-  void _showSaveDialog(BuildContext context) {
-    final TextEditingController nameController = TextEditingController(
-      text: 'century_design_${DateTime.now().millisecondsSinceEpoch}',
-    );
-    // Reset to default every time dialog opens
-    String folderDisplayName = 'Century Decor Studio';
-    String folderPath = _defaultFolder;
+  Future<void> _showSaveDialog(BuildContext context) async {
+    final initialName = 'century_design_${DateTime.now().millisecondsSinceEpoch}';
+    String imageName = initialName;
+    bool chooseLocation = false;
 
-    showDialog(
+    await showDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (BuildContext dialogContext) {
@@ -378,8 +344,9 @@ class _ImageFinalizePageState extends State<ImageFinalizePage> {
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
-                                  child: TextField(
-                                    controller: nameController,
+                                  child: TextFormField(
+                                    initialValue: initialName,
+                                    onChanged: (value) => imageName = value,
                                     style: const TextStyle(
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w500,
@@ -402,87 +369,20 @@ class _ImageFinalizePageState extends State<ImageFinalizePage> {
                             ),
                           ),
 
-                          // ── Folder picker row (BOTTOM) ─────────────────────
-                          GestureDetector(
-                            onTap: () async {
-                              final String? picked =
-                                  await FilePicker.platform.getDirectoryPath(
-                                dialogTitle: 'Select Save Folder',
-                              );
-                              if (picked != null && picked.isNotEmpty) {
-                                String resolvedPath = picked;
-                                String displayName;
-
-                                if (picked.startsWith('content://')) {
-                                  // Decode content URI to a real path:
-                                  // e.g. content://...primary%3APictures → /storage/emulated/0/Pictures
-                                  try {
-                                    final decoded = Uri.decodeComponent(picked);
-                                    final colon = decoded.lastIndexOf(':');
-                                    final slash = decoded.lastIndexOf('/');
-                                    final cut = colon > slash ? colon : slash;
-                                    if (cut >= 0 && cut < decoded.length - 1) {
-                                      final sub = decoded.substring(cut + 1);
-                                      resolvedPath = '/storage/emulated/0/$sub';
-                                      displayName = sub.split('/').last;
-                                    } else {
-                                      displayName = picked;
-                                    }
-                                  } catch (_) {
-                                    displayName = picked;
-                                  }
-                                } else {
-                                  displayName = picked.split('/').last;
-                                  if (displayName.isEmpty) displayName = picked;
-                                }
-
-                                setDialogState(() {
-                                  folderPath = resolvedPath;
-                                  folderDisplayName = displayName;
-                                });
-                              }
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 14,
-                              ),
-                              decoration: BoxDecoration(
-                                border: Border(
-                                  bottom: BorderSide(
-                                    color: Colors.grey.shade200,
-                                    width: 1,
-                                  ),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.folder_rounded,
-                                    size: 20,
-                                    color: Colors.black87,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Text(
-                                      folderDisplayName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: Colors.black87,
-                                      ),
-                                    ),
-                                  ),
-                                  Icon(
-                                    Icons.chevron_right,
-                                    size: 18,
-                                    color: Colors.grey.shade400,
-                                  ),
-                                ],
-                              ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: chooseLocation,
+                            title: const Text('Choose a file location'),
+                            subtitle: Text(
+                              chooseLocation
+                                  ? 'Open the system file picker'
+                                  : Platform.isIOS
+                                      ? 'Save to Photos'
+                                      : 'Save to the gallery when supported',
                             ),
+                            onChanged: (value) {
+                              setDialogState(() => chooseLocation = value);
+                            },
                           ),
 
                           const SizedBox(height: 28),
@@ -515,13 +415,10 @@ class _ImageFinalizePageState extends State<ImageFinalizePage> {
                               Expanded(
                                 child: GestureDetector(
                                   onTap: () {
-                                    final String name =
-                                        nameController.text.trim();
-                                    final String savePath = folderPath;
                                     Navigator.pop(dialogContext);
-                                    _saveToPath(
-                                      imageName: name,
-                                      folderPath: savePath,
+                                    _saveDesign(
+                                      imageName: imageName,
+                                      chooseLocation: chooseLocation,
                                     );
                                   },
                                   child: Container(

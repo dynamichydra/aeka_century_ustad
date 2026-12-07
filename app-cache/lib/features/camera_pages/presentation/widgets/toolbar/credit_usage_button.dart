@@ -1,6 +1,7 @@
 import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/core/constants/final_save_credits.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 class CreditUsageButton extends StatelessWidget {
   const CreditUsageButton({super.key, required this.used, required this.size});
@@ -11,62 +12,73 @@ class CreditUsageButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const limit = FinalSaveCredits.limit;
-    final remaining = used == null ? null : limit - used!;
+    final usedCoins = used?.clamp(0, limit);
+    final remaining = usedCoins == null ? null : limit - usedCoins;
     final description = remaining == null
         ? 'Final save credits'
         : '$remaining of $limit final save credits remaining';
-    return IconButton(
-      tooltip: description,
-      padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(
-        backgroundColor: Colors.white,
-        shape: const CircleBorder(),
-        fixedSize: Size.square(size),
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-      onPressed: () => showCreditUsageDialog(context, used),
-      icon: ExcludeSemantics(
-        child: SizedBox.square(
-          dimension: size,
-          child: Stack(
-            alignment: Alignment.center,
+
+    return Tooltip(
+      message: description,
+      child: ElevatedButton(
+        onPressed: () => showCreditUsageDialog(context, used),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: TColors.pureBlack,
+          surfaceTintColor: Colors.transparent,
+          shadowColor: Colors.black12,
+          elevation: 2,
+          side: const BorderSide(color: Colors.black12),
+          shape: const StadiumBorder(),
+          padding: const EdgeInsetsDirectional.only(start: 4, end: 8),
+          minimumSize: Size(68, size),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        child: ExcludeSemantics(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Positioned.fill(
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(end: (used ?? 0) / limit),
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 260),
-                  builder: (context, value, _) => CircularProgressIndicator(
-                    value: value,
-                    strokeWidth: 1,
-                    strokeCap: StrokeCap.round,
-                    backgroundColor: Colors.black12,
-                    color: TColors.vividRed,
-                  ),
-                ),
-              ),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+              SizedBox.square(
+                dimension: size * 0.84,
+                child: Stack(
+                  alignment: Alignment.center,
                   children: [
-                    const Icon(
-                      Icons.toll_outlined,
-                      size: 15,
-                      color: TColors.pureBlack,
-                    ),
-                    Text(
-                      remaining?.toString() ?? '…',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        height: 1.15,
-                        fontWeight: FontWeight.w700,
-                        color: TColors.pureBlack,
+                    Positioned.fill(
+                      child: RotatedBox(
+                        quarterTurns: 2,
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(end: (usedCoins ?? 0) / limit),
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 260),
+                          builder: (context, value, _) =>
+                              CircularProgressIndicator(
+                                value: value,
+                                strokeWidth: size * 0.065,
+                                strokeAlign:
+                                    CircularProgressIndicator.strokeAlignInside,
+                                strokeCap: StrokeCap.butt,
+                                trackGap: 0,
+                                backgroundColor: const Color(0xFFD6D6D6),
+                                color: const Color(0xFFF01826),
+                              ),
+                        ),
                       ),
                     ),
+                    SvgPicture.asset(
+                      'assets/icons/app_icons/coins.svg',
+                      width: size * 0.39,
+                      height: size * 0.39,
+                    ),
                   ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                remaining?.toString() ?? '…',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],

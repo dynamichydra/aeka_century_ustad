@@ -1,4 +1,4 @@
-# century_ai
+# Century Decor Studio
 
 A new Flutter project.
 
