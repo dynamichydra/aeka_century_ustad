@@ -1,3 +1,4 @@
+import 'package:century_ai/core/auth/current_user.dart';
 import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -29,11 +30,12 @@ class ImagePreparationService {
     required String fallbackCategory,
     String? fallbackSubcategory,
   }) async {
+    final owner = CurrentUser.ownerId;
     final category = product.category ?? fallbackCategory;
     final subcategory = product.subcategory ?? fallbackSubcategory;
 
     // 1. Check if image already exists in database
-    final existingData = await SelectedImagesRepository.getImage(product.id);
+    final existingData = await SelectedImagesRepository.getImage(product.id, ownerId: owner);
     if (existingData != null) {
       final existingFile = File(existingData.imagePath);
       if (await existingFile.exists()) {
@@ -70,6 +72,7 @@ class ImagePreparationService {
           applicationType: product.applicationType,
           originalImageUrl: product.originalImageUrl,
         ),
+        ownerId: owner,
       );
     }
 

@@ -50,7 +50,7 @@ abstract final class ProfileCloudSync {
           .timeout(_timeout);
       debugPrint('☁️ [Profile] Saved profile details to Firebase');
     } catch (e) {
-      debugPrint('☁️ [Profile] Could not save profile details: $e');
+      debugPrint('☁️ [Profile] Could not save profile details');
     }
 
     final name = '${profile.firstName} ${profile.lastName}'.trim();
@@ -58,7 +58,7 @@ abstract final class ProfileCloudSync {
       try {
         await user.updateDisplayName(name);
       } catch (e) {
-        debugPrint('☁️ [Profile] Could not update display name: $e');
+        debugPrint('☁️ [Profile] Could not update display name');
       }
     }
 
@@ -71,7 +71,7 @@ abstract final class ProfileCloudSync {
         await user.updatePhotoURL(await ref.getDownloadURL());
         debugPrint('☁️ [Profile] Uploaded profile photo');
       } catch (e) {
-        debugPrint('☁️ [Profile] Could not upload profile photo: $e');
+        debugPrint('☁️ [Profile] Could not upload profile photo');
       }
     }
   }
@@ -94,10 +94,10 @@ abstract final class ProfileCloudSync {
     } on FirebaseException catch (e) {
       // object-not-found just means nothing was saved yet.
       if (e.code != 'object-not-found') {
-        debugPrint('☁️ [Profile] Could not read profile details: ${e.code}');
+        debugPrint('☁️ [Profile] Could not read profile details');
       }
     } catch (e) {
-      debugPrint('☁️ [Profile] Could not read profile details: $e');
+      debugPrint('☁️ [Profile] Could not read profile details');
     }
 
     // Fall back to the Auth account for anything profile.json lacks.
@@ -118,10 +118,10 @@ abstract final class ProfileCloudSync {
       ).getData(5 * 1024 * 1024).timeout(_timeout);
     } on FirebaseException catch (e) {
       if (e.code != 'object-not-found') {
-        debugPrint('☁️ [Profile] Could not download photo: ${e.code}');
+        debugPrint('☁️ [Profile] Could not download photo');
       }
     } catch (e) {
-      debugPrint('☁️ [Profile] Could not download photo: $e');
+      debugPrint('☁️ [Profile] Could not download photo');
     }
 
     return (

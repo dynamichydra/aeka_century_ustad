@@ -1,3 +1,4 @@
+import 'package:century_ai/core/auth/current_user.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
@@ -168,14 +169,15 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
         _currentApplicationType = selectedImage.applicationType;
       });
     } catch (e) {
-      debugPrint('Error hydrating current image from SQLite: $e');
+      debugPrint('Could not load the saved image');
     }
   }
 
   Future<void> _loadExploreImages() async {
+    final owner = CurrentUser.ownerId;
     final allImages = await SelectedImagesRepository.getAllImages();
 
-    if (mounted) {
+    if (mounted && CurrentUser.ownerId == owner) {
       setState(() {
         _exploreImages = allImages;
       });
@@ -225,13 +227,15 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
   }
 
   Future<void> _selectNetworkProduct(ProductImageModel product) async {
+    final owner = CurrentUser.ownerId;
     setState(() {
       _isLoading = true;
     });
 
     try {
       final imageId = product.itemId ?? product.furnitureId ?? product.id;
-      final existing = await SelectedImagesRepository.getImage(imageId);
+      final existing = await SelectedImagesRepository.getImage(imageId, ownerId: owner);
+      if (!mounted || CurrentUser.ownerId != owner) return;
       if (existing != null) {
         if (mounted) {
           setState(() {
@@ -259,7 +263,8 @@ class _ImageUploadPreviewPageState extends State<ImageUploadPreviewPage> {
         applicationType: product.applicationType,
       );
 
-      await SelectedImagesRepository.saveImage(imageData);
+      await SelectedImagesRepository.saveImage(imageData, ownerId: owner);
+      if (!mounted || CurrentUser.ownerId != owner) return;
 
       if (mounted) {
         if (_currentSelection != null) {

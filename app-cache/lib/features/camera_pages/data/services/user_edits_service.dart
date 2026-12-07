@@ -17,13 +17,6 @@ class UserEditsService {
   UserEditsService() {
     // The backend identifies the user from the Firebase ID token.
     _dio.interceptors.add(FirebaseAuthInterceptor(_dio));
-    _dio.interceptors.add(
-      LogInterceptor(
-        requestBody: true,
-        responseBody: true,
-        logPrint: (obj) => print('USTAD_API: $obj'),
-      ),
-    );
   }
 
   /// Fetch the signed-in user's edits, optionally filtered by furnitureId
@@ -43,7 +36,6 @@ class UserEditsService {
       }
       return [];
     } catch (e) {
-      print('Error fetching edits: $e');
       return [];
     }
   }
@@ -69,7 +61,6 @@ class UserEditsService {
       }
       return null;
     } catch (e) {
-      print('Error posting edit: $e');
       return null;
     }
   }

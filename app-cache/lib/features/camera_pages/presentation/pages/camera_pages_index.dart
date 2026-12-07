@@ -16,7 +16,7 @@ import 'package:century_ai/cubit/upload/upload_cubit.dart';
 import 'package:century_ai/db/models/selected_image_data.dart';
 import 'package:century_ai/db/repositories/selected_images_repository.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart' show openAppSettings;
+import 'package:permission_handler/permission_handler.dart' show Permission, PermissionActions, PermissionStatusGetters, openAppSettings;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
 import 'package:get_storage/get_storage.dart';
@@ -496,6 +496,9 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
   bool _initializingCamera = false;
   bool _cameraPaused = false;
   bool _cameraPermissionDenied = false;
+  bool _returningFromSettings = false;
+  bool _pickingPhoto = false;
+  bool _takingPhoto = false;
   String? _cameraError;
   Future<void>? _cameraRelease;
 
@@ -511,7 +514,6 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
   double _maxZoomLevel = 1.0;
   double _currentZoomLevel = 1.0;
   double _baseZoomLevel = 1.0;
-  StreamSubscription<NativeDeviceOrientation>? _orientationSubscription;
 
   @override
   void initState() {
@@ -524,16 +526,6 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
       DeviceOrientation.landscapeRight,
     ]);
     _initCamera();
-    _orientationSubscription = NativeDeviceOrientationCommunicator()
-        .onOrientationChanged(useSensor: true)
-        .listen((orientation) {
-      debugPrint('++++++++++++++++++++');
-      debugPrint('++++++++++++++++++++');
-      debugPrint('Device Orientation: $orientation');
-      debugPrint('++++++++++++++++++++');
-      debugPrint('++++++++++++++++++++');
-    });
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final box = GetStorage();
@@ -554,7 +546,37 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
       }
     } else if (state == AppLifecycleState.resumed) {
       _cameraPaused = false;
-      if (_cameraError == null) unawaited(_initCamera());
+      if (_returningFromSettings) {
+        _returningFromSettings = false;
+        unawaited(_recoverAfterSettings());
+      } else if (_cameraError == null) {
+        unawaited(_initCamera());
+      }
+    }
+  }
+
+  Future<void> _openCameraSettings() async {
+    _returningFromSettings = true;
+    try {
+      if (await openAppSettings()) return;
+    } on PlatformException {
+      // Keep retry and gallery available if Settings cannot be opened.
+    }
+    _returningFromSettings = false;
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open app settings')),
+      );
+    }
+  }
+
+  Future<void> _recoverAfterSettings() async {
+    try {
+      final permission = await Permission.camera.status;
+      if (!mounted || !permission.isGranted) return;
+      await _initCamera();
+    } on PlatformException {
+      // The existing recovery screen still offers Retry and gallery.
     }
   }
 
@@ -685,7 +707,6 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
     ]);
-    _orientationSubscription?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_releaseCamera());
     super.dispose();
@@ -864,8 +885,18 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
   }
 
   /// Step 1: just capture + crop, then show for confirmation.
-  /// Start upload in background immediately.
+  /// Keep the capture local until the user confirms it.
   Future<void> _capture() async {
+    if (_takingPhoto || _pickingPhoto) return;
+    _takingPhoto = true;
+    try {
+      await _takePhoto();
+    } finally {
+      _takingPhoto = false;
+    }
+  }
+
+  Future<void> _takePhoto() async {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
 
@@ -886,8 +917,21 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
       }
       if (!mounted || _controller != controller) return;
       file = await controller.takePicture();
-    } on CameraException {
-      if (mounted && _controller == controller) {
+    } on CameraException catch (error) {
+      if (!mounted || _controller != controller) return;
+      final denied = error.code == 'CameraAccessDenied' ||
+          error.code == 'CameraAccessDeniedWithoutPrompt';
+      setState(() {
+        _isReady = false;
+        _cameraPermissionDenied = denied;
+        _cameraError = denied
+            ? 'Allow camera access to take a photo.'
+            : 'The camera could not take a photo.';
+      });
+      _cameraRelease = _releaseCamera();
+      return;
+    } on PlatformException {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not take a photo')),
         );
@@ -925,10 +969,6 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
         _flashMode = FlashMode.off;
       });
 
-      // Start upload automatically in the background
-      if (mounted) {
-        context.read<UploadCubit>().startUpload(croppedFile);
-      }
     } catch (e) {
       if (mounted) {
         setState(() => _isUploading = false);
@@ -968,14 +1008,13 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
     if (_capturedFile == null) return;
     final croppedFile = _capturedFile!;
 
-    // Confirm upload locally in the Cubit (will auto-save to SQLite when complete)
-    context.read<UploadCubit>().confirm();
-
-    if (!mounted) return;
     if (widget.fromColorPicker) {
       context.pop(croppedFile);
       return;
     } else {
+      final upload = context.read<UploadCubit>();
+      unawaited(upload.startUpload(croppedFile));
+      unawaited(upload.confirm());
       context.pushReplacement(
         AppRoutes.imageUploadPreview,
         extra: {
@@ -988,6 +1027,16 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
   }
 
   Future<void> _pickFromGallery() async {
+    if (_pickingPhoto || _takingPhoto) return;
+    _pickingPhoto = true;
+    try {
+      await _selectGalleryPhoto();
+    } finally {
+      _pickingPhoto = false;
+    }
+  }
+
+  Future<void> _selectGalleryPhoto() async {
     final XFile? image;
     try {
       image = await ImagePicker().pickImage(source: ImageSource.gallery);
@@ -1034,16 +1083,13 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
     }
 
     if (!mounted) return;
-    // Start background upload immediately
-    context.read<UploadCubit>().startUpload(imageFile);
-    // Confirm upload immediately since user selected it from gallery
-    context.read<UploadCubit>().confirm();
-
-    if (!mounted) return;
     if (widget.fromColorPicker) {
       context.pop(imageFile);
       return;
     } else {
+      final upload = context.read<UploadCubit>();
+      unawaited(upload.startUpload(imageFile));
+      unawaited(upload.confirm());
       context.pushReplacement(
         AppRoutes.imageUploadPreview,
         extra: {
@@ -1073,7 +1119,7 @@ class _CameraPagesIndexState extends State<CameraPagesIndex>
                   TextButton(onPressed: _initCamera, child: const Text('Retry')),
                   if (_cameraPermissionDenied)
                     TextButton(
-                      onPressed: openAppSettings,
+                      onPressed: _openCameraSettings,
                       child: const Text('Open app settings'),
                     ),
                 ],

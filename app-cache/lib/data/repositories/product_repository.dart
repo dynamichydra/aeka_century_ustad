@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'package:century_ai/core/constants/image_strings.dart';
 import 'package:century_ai/data/services/api_service.dart';
-import 'package:flutter/widgets.dart';
 
 class ProductPageResult {
   final List<ProductImageModel> items;
@@ -57,10 +56,8 @@ class ProductRepository {
     try {
       final data = await _apiService.getFeaturedFurniture(limit: limit, offset: offset);
       final products = data.map((item) => _mapToModel(item.cast<String, dynamic>())).toList();
-      debugPrint('📦 REPO_LOG: Fetched ${products.length} featured products (Offset: $offset, Limit: $limit)');
       return products;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: getFeaturedProducts failure: $e');
       return [];
     }
   }
@@ -69,10 +66,8 @@ class ProductRepository {
     try {
       final data = await _apiService.getInteriorFurniture(limit: limit, offset: offset);
       final products = data.map((item) => _mapToModel(item.cast<String, dynamic>())).toList();
-      debugPrint('📦 REPO_LOG: Fetched ${products.length} interior products (Offset: $offset, Limit: $limit)');
       return products;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: getInteriorProducts failure: $e');
       return [];
     }
   }
@@ -81,10 +76,8 @@ class ProductRepository {
     try {
       final data = await _apiService.getExteriorFurniture(limit: limit, offset: offset);
       final products = data.map((item) => _mapToModel(item.cast<String, dynamic>())).toList();
-      debugPrint('📦 REPO_LOG: Fetched ${products.length} exterior products (Offset: $offset, Limit: $limit)');
       return products;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: getExteriorProducts failure: $e');
       return [];
     }
   }
@@ -93,10 +86,8 @@ class ProductRepository {
     try {
       final data = await _apiService.getFurnitureByRoom(room, limit: limit, offset: offset);
       final products = data.map((item) => _mapToModel(item.cast<String, dynamic>())).toList();
-      debugPrint('📦 REPO_LOG: Fetched ${products.length} products for room: $room (Offset: $offset, Limit: $limit)');
       return products;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: getProductsByRoom failure for $room: $e');
       return [];
     }
   }
@@ -105,10 +96,8 @@ class ProductRepository {
     try {
       final data = await _apiService.getFurnitureByGroup(group, limit: limit, offset: offset);
       final products = data.map((item) => _mapToModel(item.cast<String, dynamic>())).toList();
-      debugPrint('📦 REPO_LOG: Fetched ${products.length} products for group: $group (Offset: $offset, Limit: $limit)');
       return products;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: getProductsByGroup failure for $group: $e');
       return [];
     }
   }
@@ -117,10 +106,8 @@ class ProductRepository {
     try {
       final data = await _apiService.getFurnitureByProduct(product, subCategory: subCategory, limit: limit, offset: offset);
       final products = data.map((item) => _mapToModel(item.cast<String, dynamic>())).toList();
-      debugPrint('📦 REPO_LOG: Fetched ${products.length} products for product: $product (Sub: ${subCategory ?? "None"}, Offset: $offset, Limit: $limit)');
       return products;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: getProductsByProduct failure for $product/$subCategory: $e');
       return [];
     }
   }
@@ -138,10 +125,8 @@ class ProductRepository {
     try {
       final data = await _apiService.searchFurnitureByText(query, limit: limit, offset: offset);
       final products = data.map((item) => _mapToModel(item.cast<String, dynamic>())).toList();
-      debugPrint('🔍 SEARCH_LOG: Text search "$query" found ${products.length} results (Offset: $offset, Limit: $limit)');
       return products;
     } catch (e) {
-      debugPrint('❌ SEARCH_LOG ERROR: searchProducts failure for "$query": $e');
       return [];
     }
   }
@@ -150,10 +135,8 @@ class ProductRepository {
     try {
       final data = await _apiService.searchFurnitureBySimilarImage(file);
       final products = data.map((item) => _mapToModel(item.cast<String, dynamic>())).toList();
-      debugPrint('🔍 SEARCH_LOG: Image search found ${products.length} similar results');
       return products;
     } catch (e) {
-      debugPrint('❌ SEARCH_LOG ERROR: searchProductsByImage failure: $e');
       return [];
     }
   }
@@ -171,12 +154,8 @@ class ProductRepository {
       );
       final products =
           data.map((item) => _mapToModel(item.cast<String, dynamic>())).toList();
-      debugPrint(
-        'REPO_LOG: Fetched ${products.length} similar products for id: $id (Offset: $offset, Limit: $limit)',
-      );
       return products;
     } catch (e) {
-      debugPrint('REPO_LOG ERROR: getSimilarProducts failure for id $id: $e');
       return [];
     }
   }
@@ -196,12 +175,8 @@ class ProductRepository {
         final model = _mapToModel(item.cast<String, dynamic>());
         return model.copyWith(isTrending: true);
       }).toList();
-      debugPrint(
-        '📦 REPO_LOG: Fetched ${products.length} trending products (Offset: $offset, Limit: $limit)',
-      );
       return products;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: getTrendingProducts failure: $e');
       return [];
     }
   }
@@ -230,12 +205,8 @@ class ProductRepository {
                     applicationType.toUpperCase(),
           )
           .toList();
-      debugPrint(
-        '📦 REPO_LOG: Fetched ${products.length} favorite products (${applicationType ?? 'ALL'})',
-      );
       return products;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: getFavoriteProducts failure: $e');
       return [];
     }
   }
@@ -247,7 +218,6 @@ class ProductRepository {
       await _apiService.toggleFavorite(itemId: itemId);
       return true;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: toggleFavorite failure for $itemId: $e');
       return false;
     }
   }
@@ -259,7 +229,6 @@ class ProductRepository {
       await _apiService.removeFavorite(itemId: itemId);
       return true;
     } catch (e) {
-      debugPrint('❌ REPO_LOG ERROR: removeFavorite failure for $itemId: $e');
       return false;
     }
   }

@@ -1,3 +1,4 @@
+import 'package:century_ai/cubit/upload/upload_cubit.dart';
 import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/core/constants/sample_bsm_contact.dart';
 import 'package:century_ai/cubit/auth/auth_cubit.dart';
@@ -169,6 +170,7 @@ class HomeDrawer extends StatelessWidget {
     );
     if (confirmed != true || !context.mounted) return;
 
+    context.read<UploadCubit>().reset();
     await context.read<AuthCubit>().logout();
     await AuthStorage.clearSession();
     LocalUserProfileRepository.clearCurrent();

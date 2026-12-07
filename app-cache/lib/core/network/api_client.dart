@@ -19,24 +19,6 @@ class ApiClient {
         },
       ),
     );
-
-    dio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (options, handler) {
-          print("REQUEST → ${options.path}");
-          print("BODY → ${options.data}");
-          return handler.next(options);
-        },
-        onResponse: (response, handler) {
-          print("RESPONSE → ${response.data}");
-          return handler.next(response);
-        },
-        onError: (error, handler) {
-          print("ERROR → ${error.message}");
-          return handler.next(error);
-        },
-      ),
-    );
   }
 
   Future<dynamic> post(String endpoint, Map<String, dynamic> data) async {

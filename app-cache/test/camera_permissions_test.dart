@@ -9,9 +9,8 @@ import 'package:get_storage/get_storage.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const camera = MethodChannel('plugins.flutter.io/camera');
-  const orientation = MethodChannel('native_device_orientation');
+  const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
   const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
-  const orientationEvents = MethodChannel('native_device_orientation_events');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late Directory storageDirectory;
@@ -31,15 +30,9 @@ void main() {
     await storageDirectory.delete(recursive: true);
   });
 
-  setUp(() {
-    messenger.setMockMethodCallHandler(orientation, (_) async => null);
-    messenger.setMockMethodCallHandler(orientationEvents, (_) async => null);
-  });
-
   tearDown(() {
     messenger.setMockMethodCallHandler(camera, null);
-    messenger.setMockMethodCallHandler(orientation, null);
-    messenger.setMockMethodCallHandler(orientationEvents, null);
+    messenger.setMockMethodCallHandler(permissions, null);
   });
 
   testWidgets('camera denial allows retry, settings, and gallery import', (
@@ -70,6 +63,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(attempts, 2);
   });
+
+  testWidgets(
+    'returning from Settings retries only after camera access is granted',
+    (tester) async {
+      var attempts = 0;
+      var granted = false;
+      messenger.setMockMethodCallHandler(camera, (call) async {
+        if (call.method == 'dispose') return null;
+        if (call.method == 'availableCameras') {
+          attempts++;
+          if (granted) return [];
+        }
+        throw PlatformException(code: 'CameraAccessDenied');
+      });
+      messenger.setMockMethodCallHandler(permissions, (call) async {
+        if (call.method == 'openAppSettings') return true;
+        expect(call.method, 'checkPermissionStatus');
+        return granted ? 1 : 0;
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: CameraPagesIndex()));
+      await tester.pumpAndSettle();
+
+      Future<void> returnFromSettings() async {
+        await tester.tap(find.text('Open app settings'));
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await returnFromSettings();
+      expect(attempts, 1);
+      expect(find.text('Allow camera access to take a photo.'), findsOneWidget);
+
+      granted = true;
+      await returnFromSettings();
+      expect(attempts, 2);
+      expect(
+        find.text('No camera is available on this device.'),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('devices without cameras can choose a gallery photo', (
     tester,

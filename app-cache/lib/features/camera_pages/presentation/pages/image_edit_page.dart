@@ -149,14 +149,14 @@ class _ImageEditPageState extends State<ImageEditPage>
 
   Future<void> _loadCreditBalance() async {
     try {
-      final used = await EditHistoryRepository.usedCredits(_ownerEmail);
+      final used = await EditHistoryRepository.usedCredits(_ownerId);
       if (mounted && _usedCredits == null) setState(() => _usedCredits = used);
     } catch (error) {
       debugPrint('Could not load final-save balance: $error');
     }
   }
 
-  String get _ownerEmail => CurrentUser.ownerId;
+  late final String _ownerId = CurrentUser.ownerId;
   List<EditRecord> _userEdits = [];
 
   /// ID of the edit_history row that the current session is built upon.
@@ -551,7 +551,7 @@ class _ImageEditPageState extends State<ImageEditPage>
       context.read<ImageEditCubit>().initOriginalImage(
         widget.imageFile.path,
         furnitureId: widget.image_id,
-        ownerId: _ownerEmail,
+        ownerId: _ownerId,
         sessionId: _sessionId,
         originalImageUrl: widget.originalImageUrl,
         imageUrl: widget.imageUrl,
@@ -560,6 +560,7 @@ class _ImageEditPageState extends State<ImageEditPage>
   }
 
   Future<void> _fetchUserEditHistory() async {
+    if (CurrentUser.ownerId != _ownerId) return;
     setState(() => _isLoadingEdits = true);
     try {
       // 1. Fetch from Network
@@ -570,7 +571,7 @@ class _ImageEditPageState extends State<ImageEditPage>
           .where((e) => e.furnitureId == widget.image_id)
           .toList();
 
-      // 2. Fetch from SQLite (ALL EDITS FOR THIS FURNITURE)
+      if (!mounted || CurrentUser.ownerId != _ownerId) return;
       final localEdits = await EditHistoryRepository.getEditsByFurnitureId(
         widget.image_id ?? widget.imageFile.path,
       );
@@ -600,7 +601,7 @@ class _ImageEditPageState extends State<ImageEditPage>
         localEdits: convertedLocal,
       );
 
-      if (mounted) {
+      if (mounted && CurrentUser.ownerId == _ownerId) {
         setState(() {
           _userEdits = merged;
           _isLoadingEdits = false;
@@ -1797,7 +1798,7 @@ class _ImageEditPageState extends State<ImageEditPage>
           context.read<ImageEditCubit>().initOriginalImage(
             _baseImage,
             furnitureId: widget.image_id,
-            ownerId: _ownerEmail,
+            ownerId: _ownerId,
             sessionId: _sessionId,
           );
           _fetchUserEditHistory();
@@ -1846,7 +1847,7 @@ class _ImageEditPageState extends State<ImageEditPage>
                 context.read<ImageEditCubit>().initOriginalImage(
                   newPath,
                   furnitureId: widget.image_id,
-                  ownerId: _ownerEmail,
+                  ownerId: _ownerId,
                   sessionId: _sessionId,
                 );
                 _fetchUserEditHistory();
@@ -1898,7 +1899,7 @@ class _ImageEditPageState extends State<ImageEditPage>
             context.read<ImageEditCubit>().initOriginalImage(
               _baseImage,
               furnitureId: widget.image_id,
-              ownerId: _ownerEmail,
+              ownerId: _ownerId,
               sessionId: _sessionId,
             );
             _fetchUserEditHistory();
@@ -1984,7 +1985,7 @@ class _ImageEditPageState extends State<ImageEditPage>
             context.read<ImageEditCubit>().initOriginalImage(
               _baseImage,
               furnitureId: widget.image_id,
-              ownerId: _ownerEmail,
+              ownerId: _ownerId,
               sessionId: _sessionId,
             );
             _fetchUserEditHistory();
@@ -3222,7 +3223,7 @@ class _ImageEditPageState extends State<ImageEditPage>
           context.read<ImageEditCubit>().initOriginalImage(
             _baseImage,
             furnitureId: widget.image_id,
-            ownerId: _ownerEmail,
+            ownerId: _ownerId,
             sessionId: _sessionId,
           );
           await _fetchUserEditHistory();
@@ -3243,7 +3244,7 @@ class _ImageEditPageState extends State<ImageEditPage>
           context.read<ImageEditCubit>().initOriginalImage(
             _baseImage,
             furnitureId: widget.image_id,
-            ownerId: _ownerEmail,
+            ownerId: _ownerId,
             sessionId: _sessionId,
           );
           await _fetchUserEditHistory();
@@ -4842,6 +4843,7 @@ class _ImageEditPageState extends State<ImageEditPage>
   }
 
   Future<void> _finalizeEdit() async {
+    if (CurrentUser.ownerId != _ownerId) return;
     final state = context.read<ImageEditCubit>().state;
     if (state.currentGeneratedImage == null || !_hasNewUnappliedEdit) return;
     if (_isUploading) return;
@@ -4875,19 +4877,20 @@ class _ImageEditPageState extends State<ImageEditPage>
         if (!cubit.isClosed) cubit.compareImageSelected(model);
       }
 
-      if (widget.image_id != null) {
+      if (widget.image_id != null && CurrentUser.ownerId == _ownerId) {
         try {
           final record = await _userEditsService.postEdit(
             editedFile: File(state.currentGeneratedImage!),
             furnitureId: widget.image_id!,
           );
-          if (record != null &&
+          if (CurrentUser.ownerId == _ownerId &&
+              record != null &&
               record.id.isNotEmpty &&
               record.id != widget.image_id) {
             editId = await EditHistoryRepository.linkServerEdit(editId, record.id);
           }
         } catch (error) {
-          debugPrint('Final edit saved locally. Server sync failed: $error');
+          debugPrint('Final edit saved locally. Server sync failed.');
         }
       }
       _parentEditId = editId;
@@ -4915,7 +4918,7 @@ class _ImageEditPageState extends State<ImageEditPage>
         context.read<ImageEditCubit>().initOriginalImage(
           _baseImage,
           furnitureId: widget.image_id,
-          ownerId: _ownerEmail,
+          ownerId: _ownerId,
           sessionId: _sessionId,
         );
         _fetchUserEditHistory();

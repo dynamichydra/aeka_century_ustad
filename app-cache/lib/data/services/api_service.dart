@@ -2,7 +2,6 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:century_ai/core/constants/api_constants.dart';
 import 'package:century_ai/core/network/firebase_auth_interceptor.dart';
-import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:http_parser/http_parser.dart';
 import '../../core/services/image_preprocessor.dart';
@@ -22,19 +21,6 @@ class ApiService {
 
     // Identifies the signed-in user to the backend (Firebase ID token).
     _dio.interceptors.add(FirebaseAuthInterceptor(_dio));
-
-    // Enhanced logging for API interactions
-    _dio.interceptors.add(
-      LogInterceptor(
-        request: true,
-        requestHeader: false,
-        requestBody: true,
-        responseHeader: false,
-        responseBody: true,
-        error: true,
-        logPrint: (object) => debugPrint('📡 API_LOG: $object'),
-      ),
-    );
   }
 
   // --- Furniture API ---
@@ -44,7 +30,6 @@ class ApiService {
     int offset = 0,
   }) async {
     final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}${TApiConstants.featuredBrowse} | Params: $queryParams');
     final response = await _dio.get(
       TApiConstants.featuredBrowse,
       queryParameters: queryParams,
@@ -57,7 +42,6 @@ class ApiService {
     int offset = 0,
   }) async {
     final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}${TApiConstants.interiorBrowse} | Params: $queryParams');
     final response = await _dio.get(
       TApiConstants.interiorBrowse,
       queryParameters: queryParams,
@@ -70,7 +54,6 @@ class ApiService {
     int offset = 0,
   }) async {
     final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}${TApiConstants.exteriorBrowse} | Params: $queryParams');
     final response = await _dio.get(
       TApiConstants.exteriorBrowse,
       queryParameters: queryParams,
@@ -85,7 +68,6 @@ class ApiService {
   }) async {
     final url = '${TApiConstants.roomBrowse}/$room';
     final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}$url | Params: $queryParams');
     final response = await _dio.get(
       url,
       queryParameters: queryParams,
@@ -100,7 +82,6 @@ class ApiService {
   }) async {
     final url = '${TApiConstants.groupBrowse}/$group';
     final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}$url | Params: $queryParams');
     final response = await _dio.get(
       url,
       queryParameters: queryParams,
@@ -119,7 +100,6 @@ class ApiService {
       queryParams['subCategory'] = subCategory;
     }
     final url = '${TApiConstants.productBrowse}/$product';
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}$url | Params: $queryParams');
     final response = await _dio.get(
       url,
       queryParameters: queryParams,
@@ -134,9 +114,6 @@ class ApiService {
   }) async {
     final url = '${TApiConstants.similarProducts}/$id';
     final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
-    debugPrint(
-      '🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}$url | Params: $queryParams',
-    );
     final response = await _dio.get(url, queryParameters: queryParams);
     return response.data as List<dynamic>;
   }
@@ -151,7 +128,6 @@ class ApiService {
       'offset': offset,
     };
     if (applicationType != null) queryParams['applicationType'] = applicationType;
-    debugPrint('🛒 FETCH_TRENDING: ${TApiConstants.baseUrl}${TApiConstants.trendingProducts} | Params: $queryParams');
     final response = await _dio.get(
       TApiConstants.trendingProducts,
       queryParameters: queryParams,
@@ -169,7 +145,6 @@ class ApiService {
       'offset': offset,
     };
     if (applicationType != null) queryParams['applicationType'] = applicationType;
-    debugPrint('🛒 FETCH_FAVORITES: ${TApiConstants.baseUrl}${TApiConstants.favorites} | Params: $queryParams');
     final response = await _dio.get(
       TApiConstants.favorites,
       queryParameters: queryParams,
@@ -185,7 +160,6 @@ class ApiService {
       "itemId": itemId,
       "itemType": type,
     };
-    debugPrint('🛒 TOGGLE_FAVORITE: ${TApiConstants.baseUrl}${TApiConstants.favorites} | Data: $data');
     final response = await _dio.post(
       TApiConstants.favorites,
       data: data,
@@ -197,7 +171,6 @@ class ApiService {
     required String itemId,
   }) async {
     final url = '${TApiConstants.favorites}/$itemId';
-    debugPrint('🛒 REMOVE_FAVORITE: ${TApiConstants.baseUrl}$url');
     final response = await _dio.delete(url);
     return response.data;
   }
@@ -213,7 +186,6 @@ class ApiService {
       ),
     });
 
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}${TApiConstants.upload} | POST multipart/form-data (File: $fileName)');
     final response = await _dio.post(
       TApiConstants.upload,
       data: formData,
@@ -244,13 +216,11 @@ class ApiService {
   // --- Background Upload API ---
 
   Future<Map<String, dynamic>> initUpload() async {
-    debugPrint('📡 API_LOG: initUpload POST ${TApiConstants.baseUrl}/upload/init');
     final response = await _dio.post('/upload/init');
     return response.data as Map<String, dynamic>;
   }
 
   Future<void> uploadBinary(String uploadUrl, File file) async {
-    debugPrint('📡 API_LOG: uploadBinary PUT to $uploadUrl');
     final bytes = await file.readAsBytes();
     await _dio.put(
       uploadUrl,
@@ -267,7 +237,6 @@ class ApiService {
   Future<Map<String, dynamic>> completeUpload(String uploadId, String storagePath) async {
     final url = '/upload/$uploadId/complete';
     final data = {'storagePath': storagePath};
-    debugPrint('📡 API_LOG: completeUpload POST ${TApiConstants.baseUrl}$url | Data: $data');
     final response = await _dio.post(
       url,
       data: data,
@@ -302,7 +271,6 @@ class ApiService {
     if (interiorCategory != null) queryParams['interiorCategory'] = interiorCategory;
     if (subCategory != null) queryParams['subCategory'] = subCategory;
     if (applicationType != null) queryParams['applicationType'] = applicationType;
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}${TApiConstants.searchText} | Params: $queryParams');
     final response = await _dio.get(
       TApiConstants.searchText,
       queryParameters: queryParams,
@@ -335,7 +303,6 @@ class ApiService {
     
     FormData formData = FormData.fromMap(map);
 
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.baseUrl}${TApiConstants.searchSimilar} | POST multipart/form-data');
     final response = await _dio.post(
       TApiConstants.searchSimilar,
       data: formData,
@@ -383,7 +350,6 @@ class ApiService {
       "bottom": bottom.toString(),
     });
 
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.tryOn} | POST Try-On (Room: $roomFileName, Pattern: $patternFileName, Left: $left, Top: $top, Right: $right, Bottom: $bottom)');
 
     final response = await _dio.post(
       TApiConstants.tryOn,
@@ -394,8 +360,6 @@ class ApiService {
       ),
     );
 
-    debugPrint('✅ API_LOG: Response Status: ${response.statusCode}');
-    debugPrint('📄 API_LOG: Response size: ${response.data.length} bytes');
 
     return response.data as List<int>;
   }
@@ -436,7 +400,6 @@ class ApiService {
       "y2": bottom.toString(),
     });
 
-    debugPrint('🛒 FETCH_PRODUCT: ${TApiConstants.tryOnV3} | POST Try-On V3 (Room: $roomFileName, Pattern: $patternFileName, X1: $left, Y1: $top, X2: $right, Y2: $bottom)');
 
     final response = await _dio.post(
       TApiConstants.tryOnV3,
@@ -447,7 +410,6 @@ class ApiService {
       ),
     );
 
-    debugPrint('✅ API_LOG: Response Status: ${response.statusCode}');
 
     return response.data as Map<String, dynamic>;
   }
@@ -500,20 +462,6 @@ class ApiService {
 
     FormData formData = FormData.fromMap(dataMap);
 
-    debugPrint('====================================================');
-    debugPrint('🚀 [API CALL] POST ${TApiConstants.tryOnV4}');
-    debugPrint('Headers: {\'Content-Type\': \'multipart/form-data\'}');
-    debugPrint('Body Fields:');
-    debugPrint('  x1: ${left.toInt()}');
-    debugPrint('  y1: ${top.toInt()}');
-    debugPrint('  x2: ${right.toInt()}');
-    debugPrint('  y2: ${bottom.toInt()}');
-    if (objW != null) debugPrint('  obj_w: $objW');
-    if (objH != null) debugPrint('  obj_h: $objH');
-    debugPrint('Files:');
-    debugPrint('  room_image: ${processedRoomImage.path}');
-    debugPrint('  pattern_image: ${processedPatternImage.path}');
-    debugPrint('====================================================');
 
     final response = await _dio.post(
       TApiConstants.tryOnV4,
@@ -524,8 +472,6 @@ class ApiService {
       ),
     );
 
-    debugPrint('✅ API_LOG: Response Status: ${response.statusCode}');
-    debugPrint('📄 API_LOG: Response size: ${response.data.length} bytes');
 
     return response.data as List<int>;
   }
@@ -537,7 +483,6 @@ class ApiService {
     int offset = 0,
   }) async {
     final queryParams = {'limit': limit, 'offset': offset};
-    debugPrint('🛒 FETCH_UPLOADS: ${TApiConstants.baseUrl}/me/uploads | Params: $queryParams');
     final response = await _dio.get(
       '/me/uploads',
       queryParameters: queryParams,
@@ -549,7 +494,6 @@ class ApiService {
     required String id,
   }) async {
     final url = '/me/uploads/$id';
-    debugPrint('🛒 DELETE_UPLOAD: ${TApiConstants.baseUrl}$url');
     final response = await _dio.delete(url);
     return response.data;
   }
@@ -606,7 +550,6 @@ class ApiService {
     int? page,
   }) async {
     final queryParams = {'limit': limit, 'skip': skip};
-    debugPrint('🛒 FETCH_PRODUCT (Legacy): ${TApiConstants.baseUrl}${TApiConstants.products} | Params: $queryParams');
     final response = await _dio.get(
       TApiConstants.products,
       queryParameters: queryParams,
@@ -623,7 +566,6 @@ class ApiService {
     // dummyjson uses skip+limit pagination, not page directly.
     final effectiveSkip = page != null && page > 0 ? (page - 1) * limit : skip;
     final queryParams = {'limit': limit, 'skip': effectiveSkip};
-    debugPrint('🛒 FETCH_PRODUCT (Legacy): ${TApiConstants.baseUrl}${TApiConstants.products} | Params: $queryParams');
     final response = await _dio.get(
       TApiConstants.products,
       queryParameters: queryParams,
@@ -636,7 +578,6 @@ class ApiService {
     int page = 1,
   }) async {
     final queryParams = {'limit': limit, 'skip': (page - 1) * limit};
-    debugPrint('🛒 FETCH_PRODUCT (Legacy): ${TApiConstants.baseUrl}${TApiConstants.products} | Params: $queryParams');
     final response = await _dio.get(
       TApiConstants.products,
       queryParameters: queryParams,
@@ -671,7 +612,6 @@ class ApiService {
     required double objH,
     required String feedback,
   }) async {
-    debugPrint("📡 api_service.submitTryOnFeedback: imageUrl=$imageUrl, originalImageUrl=$originalImageUrl, originalImageId=$originalImageId");
     final response = await _dio.post(
       '/tryon/feedback',
       data: {

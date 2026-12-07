@@ -1,3 +1,4 @@
+import 'package:century_ai/core/auth/current_user.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -65,6 +66,7 @@ class _CompareImagePageState extends State<CompareImagePage> {
   Future<void> _loadEditHistory() async {
     if (widget.furnitureId == null && widget.sessionId == null) return;
 
+    final owner = CurrentUser.ownerId;
     setState(() => _isLoading = true);
     try {
       final List<EditHistoryData> edits;
@@ -78,13 +80,13 @@ class _CompareImagePageState extends State<CompareImagePage> {
         );
       }
 
+      if (!mounted || CurrentUser.ownerId != owner) return;
       setState(() {
         _isLoading = false;
         _buildItemsList(edits);
       });
-    } catch (e) {
-      debugPrint("Error loading edit history: $e");
-      setState(() => _isLoading = false);
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 

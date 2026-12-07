@@ -1,68 +1,99 @@
 import 'package:century_ai/core/constants/api_constants.dart';
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 
-/// Adds `Authorization: Bearer <Firebase ID token>` to every request so the
-/// backend can identify the signed-in user (it reads the UID from the token).
-///
-/// Signed-out requests go without the header; the backend treats those as the
-/// shared `SYSTEM` owner. On a 401 the token is force-refreshed and the request
-/// retried once.
-class FirebaseAuthInterceptor extends QueuedInterceptor {
+/// Adds Firebase credentials only to the Century API. Account-scoped requests
+/// must never fall back to the API's shared signed-out owner.
+class FirebaseAuthInterceptor extends Interceptor {
+  FirebaseAuthInterceptor(this._dio, {FirebaseAuth? auth})
+    : _auth = auth ?? FirebaseAuth.instance;
+
   final Dio _dio;
   final FirebaseAuth _auth;
 
+  static const _ownerKey = 'firebase_auth_owner';
   static const _retriedKey = 'firebase_auth_retried';
-
   static final _apiHost = Uri.parse(TApiConstants.baseUrl).host;
 
   static bool _isApiRequest(RequestOptions options) =>
-      options.uri.host == _apiHost;
+      options.uri.scheme == 'https' && options.uri.host == _apiHost;
 
-  FirebaseAuthInterceptor(this._dio, {FirebaseAuth? auth})
-    : _auth = auth ?? FirebaseAuth.instance;
+  static bool _requiresAccount(RequestOptions options) {
+    final path = options.uri.path;
+    return path.startsWith('/me/') ||
+        path.startsWith('/upload/') ||
+        path == '/tryon/feedback';
+  }
 
   @override
   Future<void> onRequest(
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    // Only our API gets the token; signed storage URLs reject extra auth.
     if (!_isApiRequest(options)) return handler.next(options);
-    try {
-      // Returns the cached token, refreshing it first if it is about to expire.
-      final token = await _auth.currentUser?.getIdToken();
-      if (token != null && token.isNotEmpty) {
-        options.headers['Authorization'] = 'Bearer $token';
-      }
-    } catch (e) {
-      debugPrint('🔐 [Auth] Could not get ID token: $e');
+
+    final user = _auth.currentUser;
+    if (user == null &&
+        !_requiresAccount(options) &&
+        options.extra[_retriedKey] != true) {
+      return handler.next(options);
     }
-    handler.next(options);
+
+    try {
+      if (user != null && options.extra[_retriedKey] == true) {
+        if (user.uid == options.extra[_ownerKey]) return handler.next(options);
+      } else if (user != null) {
+        final token = await user.getIdToken();
+        if (token != null &&
+            token.isNotEmpty &&
+            _auth.currentUser?.uid == user.uid) {
+          options.extra[_ownerKey] = user.uid;
+          options.headers['Authorization'] = 'Bearer $token';
+          return handler.next(options);
+        }
+      }
+    } catch (_) {
+      // A token failure can be retried by the caller after auth recovers.
+    }
+
+    handler.reject(
+      DioException(
+        requestOptions: options,
+        message: 'Could not verify the signed-in account.',
+      ),
+    );
   }
 
   @override
   Future<void> onError(
-    DioException err,
+    DioException error,
     ErrorInterceptorHandler handler,
   ) async {
-    final options = err.requestOptions;
+    final options = error.requestOptions;
     final user = _auth.currentUser;
-    if (err.response?.statusCode != 401 ||
-        user == null ||
+    // Try only reads. A write may already have committed, and multipart streams
+    // can only be consumed once.
+    if (error.response?.statusCode != 401 ||
         !_isApiRequest(options) ||
+        options.method != 'GET' ||
+        user == null ||
+        options.extra[_ownerKey] != user.uid ||
         options.extra[_retriedKey] == true) {
-      return handler.next(err);
+      return handler.next(error);
     }
 
     try {
       final token = await user.getIdToken(true);
-      options.headers['Authorization'] = 'Bearer $token';
-      options.extra[_retriedKey] = true;
-      handler.resolve(await _dio.fetch(options));
+      if (token != null &&
+          token.isNotEmpty &&
+          _auth.currentUser?.uid == user.uid) {
+        options.headers['Authorization'] = 'Bearer $token';
+        options.extra[_retriedKey] = true;
+        return handler.resolve(await _dio.fetch(options));
+      }
     } catch (_) {
-      handler.next(err);
+      // Expose the original authorization error.
     }
+    handler.next(error);
   }
 }

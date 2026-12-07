@@ -33,7 +33,7 @@
 // /// ------------------------------------------------------------
 // class GeminiImageService {
 //   /// ⚠️ DO NOT hardcode keys in production
-//   static const String _apiKey = "sk-Fmi8YgRzHlBrFERjYuWVJJ9U5rlMU6cw3BqENntgv4KVcji3";
+// Supply the provider credential from a server-side secret store.
 //
 // //   static Future<File> editImage({
 // //     required File image,

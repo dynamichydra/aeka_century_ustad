@@ -1,3 +1,4 @@
+import 'package:century_ai/core/auth/current_user.dart';
 import 'package:century_ai/core/constants/final_save_credits.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -12,7 +13,8 @@ import 'package:century_ai/db/models/edit_history_data.dart';
 class EditHistoryRepository {
   static const String tableName = 'edit_history';
 
-  static const String _createTableScript = '''
+  static const String _createTableScript =
+      '''
     CREATE TABLE IF NOT EXISTS $tableName (
       id TEXT PRIMARY KEY,
       furniture_id TEXT NOT NULL,
@@ -92,52 +94,56 @@ class EditHistoryRepository {
       final used = await _usedCredits(txn, editData.ownerId);
       if (used >= FinalSaveCredits.limit) throw const FinalSaveLimitReached();
       await txn.insert(tableName, editData.toMap());
-      await txn.insert(
-        'final_save_usage',
-        {'owner_id': editData.ownerId, 'used': used + 1},
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      await txn.insert('final_save_usage', {
+        'owner_id': editData.ownerId,
+        'used': used + 1,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
       return used + 1;
     });
   }
 
   /// Adopt a new server ID only when it does not belong to an earlier Apply.
   static Future<String> linkServerEdit(String localId, String serverId) async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
     final changed = await db.update(
       tableName,
       {'id': serverId, 'session_id': serverId},
-      where: 'id = ?',
-      whereArgs: [localId],
+      where: 'owner_id = ? AND id = ?',
+      whereArgs: [owner, localId],
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
     return changed == 1 ? serverId : localId;
   }
 
   /// Retrieve all edits for a specific furniture ID
-  static Future<List<EditHistoryData>> getEditsByFurnitureId(String furnitureId) async {
+  static Future<List<EditHistoryData>> getEditsByFurnitureId(
+    String furnitureId,
+  ) async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
 
     final result = await db.query(
       tableName,
-      where: 'furniture_id = ?',
-      whereArgs: [furnitureId],
+      where: 'owner_id = ? AND furniture_id = ?',
+      whereArgs: [owner, furnitureId],
       orderBy: 'edited_at DESC',
     );
-
-    debugPrint('Retrieved ${result.length} edits for furniture ID: $furnitureId');
 
     return result.map(_fromRow).toList();
   }
 
   /// Retrieve a specific edit record by its primary ID
-  static Future<EditHistoryData?> getEditById(String id) async {
+  static Future<EditHistoryData?> getEditById(String id) =>
+      _getEditById(id, CurrentUser.ownerId);
+
+  static Future<EditHistoryData?> _getEditById(String id, String owner) async {
     final db = await DbCore.database;
 
     final result = await db.query(
       tableName,
-      where: 'id = ?',
-      whereArgs: [id],
+      where: 'owner_id = ? AND id = ?',
+      whereArgs: [owner, id],
     );
 
     if (result.isEmpty) return null;
@@ -156,8 +162,10 @@ class EditHistoryRepository {
     final Set<dynamic> seenIds = {};
     String? currentId = editId;
 
-    while (currentId != null) {
-      final record = await getEditById(currentId);
+    final owner = CurrentUser.ownerId;
+    final visitedEdits = <String>{};
+    while (currentId != null && visitedEdits.add(currentId)) {
+      final record = await _getEditById(currentId, owner);
       if (record == null) break;
 
       // Parse and merge this record's laminates
@@ -176,7 +184,7 @@ class EditHistoryRepository {
             }
           }
         } catch (e) {
-          debugPrint('⚠️ Error parsing laminates for edit $currentId: $e');
+          debugPrint('Could not read saved laminate metadata');
         }
       }
 
@@ -184,53 +192,36 @@ class EditHistoryRepository {
       currentId = record.parentEditId;
     }
 
-    debugPrint(
-      '🔗 getCumulativeLaminates("$editId") → ${allLaminates.length} total laminates',
-    );
     return allLaminates;
   }
 
   /// Retrieve all edits for a specific session ID
-  static Future<List<EditHistoryData>> getEditsBySessionId(String sessionId) async {
+  static Future<List<EditHistoryData>> getEditsBySessionId(
+    String sessionId,
+  ) async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
 
     final result = await db.query(
       tableName,
-      where: 'session_id = ?',
-      whereArgs: [sessionId],
+      where: 'owner_id = ? AND session_id = ?',
+      whereArgs: [owner, sessionId],
       orderBy: 'edited_at DESC',
     );
-
-    debugPrint('Retrieved ${result.length} edits for session ID: $sessionId');
-
-    return result.map(_fromRow).toList();
-  }
-
-  /// Retrieve all edits for a specific owner
-  static Future<List<EditHistoryData>> getEditsByOwner(String ownerId) async {
-    final db = await DbCore.database;
-
-    final result = await db.query(
-      tableName,
-      where: 'owner_id = ?',
-      whereArgs: [ownerId],
-      orderBy: 'edited_at DESC',
-    );
-
-    debugPrint('Retrieved ${result.length} edits for owner: $ownerId');
 
     return result.map(_fromRow).toList();
   }
 
   /// Delete an edit record by ID
   static Future<void> deleteEdit(String id) async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
 
-    debugPrint('Deleting edit record with ID: $id');
-
-    await db.delete(tableName, where: 'id = ?', whereArgs: [id]);
-
-    debugPrint('Edit record deleted successfully');
+    await db.delete(
+      tableName,
+      where: 'owner_id = ? AND id = ?',
+      whereArgs: [owner, id],
+    );
   }
 
   /// Update the session ID for a specific edited image path
@@ -238,24 +229,21 @@ class EditHistoryRepository {
     String imagePath,
     String responseId,
   ) async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
     await db.update(
       tableName,
       {'session_id': responseId},
-      where: 'edited_image_path = ?',
-      whereArgs: [imagePath],
+      where: 'owner_id = ? AND edited_image_path = ?',
+      whereArgs: [owner, imagePath],
     );
-    debugPrint('Updated session ID to $responseId for image: $imagePath');
   }
 
   /// Clear all edit history
   static Future<void> clearAllHistory() async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
 
-    debugPrint('Clearing all edit history...');
-
-    await db.delete(tableName);
-
-    debugPrint('All edit history cleared');
+    await db.delete(tableName, where: 'owner_id = ?', whereArgs: [owner]);
   }
 }

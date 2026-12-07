@@ -12,7 +12,7 @@ import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:shimmer/shimmer.dart';
-import 'package:century_ai/db/db_core.dart';
+import 'package:century_ai/core/auth/current_user.dart';
 import 'package:century_ai/db/models/selected_image_data.dart';
 import 'package:century_ai/db/repositories/selected_images_repository.dart';
 import 'package:century_ai/features/camera_pages/data/services/preview_service.dart';
@@ -150,10 +150,14 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
   Future<void> _hydrateCurrentSelectionFromDb() async {
     final imageId = widget.image_id;
     if (imageId == null) return;
+    final owner = CurrentUser.ownerId;
 
     try {
-      final selectedImage = await SelectedImagesRepository.getImage(imageId);
-      if (selectedImage == null || !mounted) return;
+      final selectedImage = await SelectedImagesRepository.getImage(
+        imageId,
+        ownerId: owner,
+      );
+      if (selectedImage == null || !mounted || CurrentUser.ownerId != owner) return;
 
       String updatedPath = selectedImage.imagePath;
       if (!updatedPath.startsWith('http') &&
@@ -172,22 +176,18 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
       if (updatedPath != selectedImage.imagePath ||
           updatedOriginalUrl != selectedImage.originalImageUrl) {
         try {
-          final db = await DbCore.database;
-          await db.update(
-            SelectedImagesRepository.tableName,
-            {
-              'image_path': updatedPath,
-              'original_image_url': updatedOriginalUrl,
-            },
-            where: 'product_id = ?',
-            whereArgs: [selectedImage.id],
+          await SelectedImagesRepository.updateImageUrls(
+            selectedImage.id,
+            ownerId: owner,
+            imagePath: updatedPath,
+            originalImageUrl: updatedOriginalUrl,
           );
-          debugPrint("💾 Updated SQLite record ${selectedImage.id} with network URLs");
-        } catch (e) {
-          debugPrint("⚠️ Failed to update SQLite record: $e");
+        } catch (_) {
+          debugPrint('Could not update saved image URLs');
         }
       }
 
+      if (!mounted || CurrentUser.ownerId != owner) return;
       setState(() {
         _currentSelection = SelectedImageData(
           id: selectedImage.id,
@@ -202,14 +202,15 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
         _currentApplicationType = selectedImage.applicationType;
       });
     } catch (e) {
-      debugPrint('Error hydrating current image from SQLite: $e');
+      debugPrint('Could not load the saved image');
     }
   }
 
   Future<void> _loadExploreImages() async {
+    final owner = CurrentUser.ownerId;
     final allImages = await SelectedImagesRepository.getAllImages();
 
-    if (mounted) {
+    if (mounted && CurrentUser.ownerId == owner) {
       setState(() {
         _exploreImages = allImages;
       });
@@ -259,6 +260,7 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
   }
 
   Future<void> _selectNetworkProduct(ProductImageModel product) async {
+    final owner = CurrentUser.ownerId;
     setState(() {
       _isLoading = true;
     });
@@ -266,7 +268,8 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
     try {
       // 1. Check if it already exists in SQLite
       final imageId = product.itemId ?? product.furnitureId ?? product.id;
-      final existing = await SelectedImagesRepository.getImage(imageId);
+      final existing = await SelectedImagesRepository.getImage(imageId, ownerId: owner);
+      if (!mounted || CurrentUser.ownerId != owner) return;
       if (existing != null) {
         // Update applicationType from the live product data (DB may not have it)
         if (mounted) {
@@ -297,7 +300,8 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
         applicationType: product.applicationType,
       );
 
-      await SelectedImagesRepository.saveImage(imageData);
+      await SelectedImagesRepository.saveImage(imageData, ownerId: owner);
+      if (!mounted || CurrentUser.ownerId != owner) return;
 
       // 4. Update UI
       if (mounted) {

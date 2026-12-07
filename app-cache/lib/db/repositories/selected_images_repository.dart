@@ -1,132 +1,117 @@
-import 'package:sqflite/sqflite.dart';
+import 'package:century_ai/core/auth/current_user.dart';
 import 'package:century_ai/db/db_core.dart';
 import 'package:century_ai/db/models/selected_image_data.dart';
+import 'package:sqflite/sqflite.dart';
 
-/// Repository for managing selected images in SQLite
-/// Used by: Home pages and Image Preview pages
 class SelectedImagesRepository {
-  static const String tableName = 'selected_images';
+  // The previous selected_images table has no trustworthy owner metadata.
+  // Leave its rows intact and keep them outside the account-scoped cache.
+  static const _table = 'account_selected_images';
+  static const _byProduct = 'owner_id = ? AND product_id = ?';
 
-  static const String _createTableScript =
-      '''
-    CREATE TABLE IF NOT EXISTS $tableName (
-      product_id TEXT PRIMARY KEY,
-      image_data BLOB NOT NULL,
-      image_path TEXT NOT NULL,
-      category TEXT,
-      subcategory TEXT,
-      selected_at TEXT NOT NULL,
-      application_type TEXT,
-      original_image_url TEXT
-    )
-  ''';
-
-  /// Initialize the selected_images table
   static Future<void> initializeTable() async {
-    await DbCore.ensureTable(tableName, _createTableScript, const {
-      'application_type': 'TEXT',
-      'original_image_url': 'TEXT',
-    });
+    await DbCore.ensureTable(_table, '''
+      CREATE TABLE IF NOT EXISTS $_table (
+        owner_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        image_data BLOB NOT NULL,
+        image_path TEXT NOT NULL,
+        category TEXT,
+        subcategory TEXT,
+        selected_at TEXT NOT NULL,
+        application_type TEXT,
+        original_image_url TEXT,
+        PRIMARY KEY (owner_id, product_id)
+      )
+      ''', const {});
   }
 
-  /// Save selected image to database once.
-  /// The product_id is unique, so we skip saving duplicates.
-  static Future<void> saveImage(SelectedImageData imageData) async {
+  static Future<void> saveImage(
+    SelectedImageData imageData, {
+    String? ownerId,
+  }) async {
+    final owner = ownerId ?? CurrentUser.ownerId;
     final db = await DbCore.database;
-    final alreadyExists = await imageExists(imageData.id);
-    if (alreadyExists) {
-      print('Skipping duplicate image with ID: ${imageData.id}');
-      return;
-    }
-
-    print('Saving selected image with ID: ${imageData.id}');
-
-    await db.insert(
-      tableName,
-      imageData.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.ignore,
-    );
-
-    print('Image saved successfully');
+    await db.insert(_table, {
+      ...imageData.toMap(),
+      'owner_id': owner,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
-  /// Retrieve selected image by ID
-  static Future<SelectedImageData?> getImage(String productId) async {
+  static Future<SelectedImageData?> getImage(
+    String productId, {
+    String? ownerId,
+  }) async {
+    final owner = ownerId ?? CurrentUser.ownerId;
     final db = await DbCore.database;
-
-    final result = await db.query(
-      tableName,
-      where: 'product_id = ?',
-      whereArgs: [productId],
+    final rows = await db.query(
+      _table,
+      where: _byProduct,
+      whereArgs: [owner, productId],
+      limit: 1,
     );
-
-    if (result.isNotEmpty) {
-      print('Retrieved image with ID: $productId from database');
-      return SelectedImageData.fromMap(result.first);
-    }
-
-    print('No image found with ID: $productId');
-    return null;
+    return rows.isEmpty ? null : SelectedImageData.fromMap(rows.single);
   }
 
-  /// Delete selected image by ID
+  static Future<void> updateImageUrls(
+    String productId, {
+    required String ownerId,
+    required String imagePath,
+    required String? originalImageUrl,
+  }) async {
+    final db = await DbCore.database;
+    await db.update(
+      _table,
+      {'image_path': imagePath, 'original_image_url': originalImageUrl},
+      where: _byProduct,
+      whereArgs: [ownerId, productId],
+    );
+  }
+
   static Future<void> deleteImage(String productId) async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
-
-    print('Deleting image with ID: $productId');
-
-    await db.delete(tableName, where: 'product_id = ?', whereArgs: [productId]);
-
-    print('Image deleted successfully');
+    await db.delete(_table, where: _byProduct, whereArgs: [owner, productId]);
   }
 
-  /// Get all selected images
   static Future<List<SelectedImageData>> getAllImages() async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
-
-    final result = await db.query(tableName, orderBy: 'selected_at DESC');
-
-    print('Retrieved ${result.length} images from database');
-
-    return result.map((map) => SelectedImageData.fromMap(map)).toList();
+    final rows = await db.query(
+      _table,
+      where: 'owner_id = ?',
+      whereArgs: [owner],
+      orderBy: 'selected_at DESC',
+    );
+    return rows.map(SelectedImageData.fromMap).toList();
   }
 
-  /// Clear all selected images
   static Future<void> clearAllImages() async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
-
-    print('Clearing all selected images...');
-
-    await db.delete(tableName);
-
-    print('All images cleared');
+    await db.delete(_table, where: 'owner_id = ?', whereArgs: [owner]);
   }
 
-  /// Get image count
   static Future<int> getImageCount() async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
-
-    final result = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM $tableName',
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) FROM $_table WHERE owner_id = ?',
+      [owner],
     );
-
-    final count = Sqflite.firstIntValue(result) ?? 0;
-
-    print('Total images in database: $count');
-
-    return count;
+    return Sqflite.firstIntValue(rows) ?? 0;
   }
 
-  /// Check if image exists
   static Future<bool> imageExists(String productId) async {
+    final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
-
-    final result = await db.query(
-      tableName,
-      where: 'product_id = ?',
-      whereArgs: [productId],
+    final rows = await db.query(
+      _table,
+      columns: ['product_id'],
+      where: _byProduct,
+      whereArgs: [owner, productId],
+      limit: 1,
     );
-
-    return result.isNotEmpty;
+    return rows.isNotEmpty;
   }
 }

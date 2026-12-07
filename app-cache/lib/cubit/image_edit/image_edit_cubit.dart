@@ -117,7 +117,6 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         );
         await dio.download(baseImageToUse, tempPath);
         roomFile = File(tempPath);
-        debugPrint('🌐 Downloaded network image for editing: $tempPath');
       } else {
         roomFile = File(baseImageToUse);
       }
@@ -125,7 +124,6 @@ class ImageEditCubit extends Cubit<ImageEditState> {
       final textureUrl = state.selectedPattern!["coverImage"]?.toString() ?? "";
       final coordinate = state.selectedArea!;
 
-      debugPrint('🎨 AI_GEN: Starting generation via V4 (direct image)');
 
       // Download pattern
       final tempDir = await Directory.systemTemp.createTemp();
@@ -145,7 +143,6 @@ class ImageEditCubit extends Cubit<ImageEditState> {
       );
 
       final newImagePath = resultFile.path;
-      debugPrint('✅ V4 edited image saved to: $newImagePath');
 
       final updatedGenHistory = List<Map<String, dynamic>>.from(state.generatedHistory)..add({
         'original': state.originalImage!,
@@ -173,12 +170,11 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         ),
       );
     } catch (e) {
-      debugPrint("AI Generation Error: $e");
       emit(
         state.copyWith(
           isGenerating: false,
           isApplyLoading: false,
-          errorMessage: "Failed to generate AI design: $e",
+          errorMessage: "Failed to generate the design. Please try again.",
         ),
       );
     }
@@ -194,7 +190,7 @@ class ImageEditCubit extends Cubit<ImageEditState> {
     );
 
     try {
-      final response = await _imageEditService.postCompareImageDetails(
+      await _imageEditService.postCompareImageDetails(
         imageCategory: image.category ?? "Interiors",
         subCategory: image.subcategory ?? "",
         nestedSubCategory: image.nestedSubcategory ?? "",
@@ -203,7 +199,6 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         isLiked: false,
       );
 
-      debugPrint("Compare Image Details API Response: $response");
 
       emit(
         state.copyWith(
@@ -212,11 +207,10 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         ),
       );
     } catch (e) {
-      debugPrint("Compare Image Details API Error: $e");
       emit(
         state.copyWith(
           isCompareLoading: false,
-          errorMessage: "Failed to send compare image details: $e",
+          errorMessage: "Failed to send comparison details.",
         ),
       );
     }
@@ -225,7 +219,6 @@ class ImageEditCubit extends Cubit<ImageEditState> {
   /// Undo: pop the last image from history and restore the previous one.
   void undoLastEdit() {
     if (state.generatedHistory.isEmpty) {
-      debugPrint('↩️ Nothing to undo — already at original image');
       return;
     }
 
@@ -256,13 +249,11 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         hasAreaChanged: false,
       ),
     );
-    debugPrint('↩️ Undo successful! History depth: ${updatedGenHistory.length}');
   }
 
   /// Redo: pop the last image from redoHistory and restore it.
   void redoLastEdit() {
     if (state.redoHistory.isEmpty) {
-      debugPrint('↪️ Nothing to redo');
       return;
     }
 
@@ -291,7 +282,6 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         hasAreaChanged: false,
       ),
     );
-    debugPrint('↪️ Redo successful! History depth: ${updatedGenHistory.length}');
   }
 
   // Deprecated in favor of selectPattern + selectArea automatic flow
@@ -340,6 +330,10 @@ class ImageEditCubit extends Cubit<ImageEditState> {
       sessionLaminates.add(laminate);
     }
 
+    final owner = state.ownerId ?? CurrentUser.ownerId;
+    if (owner != CurrentUser.ownerId) {
+      throw StateError('The signed-in account changed.');
+    }
     final editId = customSessionId ?? const Uuid().v4();
     final editData = EditHistoryData(
       id: editId,
@@ -348,7 +342,7 @@ class ImageEditCubit extends Cubit<ImageEditState> {
       originalImagePath: state.originalImage!,
       editedImagePath: await _persistEditedImage(imgPath, editId),
       editedAt: DateTime.now(),
-      ownerId: state.ownerId ?? CurrentUser.ownerId,
+      ownerId: owner,
       usedLaminates: sessionLaminates.isNotEmpty
           ? jsonEncode(sessionLaminates)
           : null,
@@ -381,6 +375,8 @@ class ImageEditCubit extends Cubit<ImageEditState> {
   }
 
   Future<void> submitFeedback(String feedbackType) async {
+    final owner = state.ownerId ?? CurrentUser.ownerId;
+    if (owner != CurrentUser.ownerId) return;
     final currentHistory = state.generatedHistory;
     if (currentHistory.isEmpty) return;
 
@@ -396,7 +392,7 @@ class ImageEditCubit extends Cubit<ImageEditState> {
 
     if (!imageUrl.startsWith('http') || !originalImageUrl.startsWith('http')) {
       try {
-        final record = await SelectedImagesRepository.getImage(furnitureId);
+        final record = await SelectedImagesRepository.getImage(furnitureId, ownerId: owner);
         if (record != null) {
           if (imageUrl.isEmpty || !imageUrl.startsWith('http')) {
             imageUrl = record.imagePath;
@@ -405,8 +401,8 @@ class ImageEditCubit extends Cubit<ImageEditState> {
             originalImageUrl = record.originalImageUrl ?? "";
           }
         }
-      } catch (e) {
-        debugPrint("⚠️ SelectedImagesRepository look up failed: $e");
+      } catch (_) {
+        // The server image URLs below are used when the local lookup fails.
       }
     }
     
@@ -427,9 +423,8 @@ class ImageEditCubit extends Cubit<ImageEditState> {
     final String editedLocalPath = lastEdit['generated'] as String? ?? state.currentGeneratedImage ?? "";
     if (editedLocalPath.isEmpty) return;
 
+    if (CurrentUser.ownerId != owner) return;
     try {
-      debugPrint("📡 submitFeedback: imageUrl=$imageUrl, originalImageUrl=$originalImageUrl, furnitureId=$furnitureId");
-      debugPrint("📡 Sending tryon feedback...");
       final res = await _imageEditService.submitTryOnFeedback(
         imageUrl: imageUrl,
         originalImageUrl: originalImageUrl,
@@ -443,19 +438,18 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         feedback: feedbackType,
       );
 
+      if (CurrentUser.ownerId != owner) return;
       final String? uploadUrl = res['uploadUrl'];
       if (uploadUrl != null && uploadUrl.isNotEmpty) {
-        debugPrint("📡 Uploading edited image to signed URL: $uploadUrl");
         await _imageEditService.uploadEditedImage(
           uploadUrl: uploadUrl,
           imageFile: File(editedLocalPath),
         );
-        debugPrint("✅ Edited image uploaded successfully!");
       }
 
+      if (CurrentUser.ownerId != owner) return;
       final String? patternUploadUrl = res['patternUploadUrl'];
       if (patternUploadUrl != null && patternUploadUrl.isNotEmpty) {
-        debugPrint("📡 Uploading pattern/laminate image to patternUploadUrl: $patternUploadUrl");
         final Map<String, dynamic>? laminate = lastEdit['laminate'] as Map<String, dynamic>? ?? state.selectedPattern;
         final String patternCoverUrl = laminate?['coverImage']?.toString() ?? laminate?['image']?.toString() ?? "";
         
@@ -473,18 +467,17 @@ class ImageEditCubit extends Cubit<ImageEditState> {
           patternFileToUpload = File(patternCoverUrl);
         }
 
-        if (patternFileToUpload != null && await patternFileToUpload.exists()) {
+        if (patternFileToUpload != null &&
+            await patternFileToUpload.exists() &&
+            CurrentUser.ownerId == owner) {
           await _imageEditService.uploadEditedImage(
             uploadUrl: patternUploadUrl,
             imageFile: patternFileToUpload,
           );
-          debugPrint("✅ Pattern/Laminate image uploaded successfully!");
-        } else {
-          debugPrint("⚠️ Pattern image file not found or invalid URL: $patternCoverUrl");
         }
       }
-    } catch (e) {
-      debugPrint("❌ Failed to submit feedback/upload image: $e");
+    } catch (_) {
+      debugPrint('Could not submit design feedback');
     }
   }
 }

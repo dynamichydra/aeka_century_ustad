@@ -156,8 +156,6 @@ class TextureController {
       pageLimit: limit,
     );
 
-    debugPrint("📥 [API RESPONSE] Page $reqPage → $response");
-
     if (response != null && response is Map) {
       final List<dynamic> newItems =
           (response['data'] ?? response['laminates']) as List<dynamic>? ?? [];
