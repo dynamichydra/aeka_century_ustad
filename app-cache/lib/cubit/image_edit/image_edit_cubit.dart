@@ -13,7 +13,6 @@ import 'package:uuid/uuid.dart';
 import 'package:century_ai/db/repositories/edit_history_repository.dart';
 import 'package:century_ai/db/models/edit_history_data.dart';
 import 'package:century_ai/db/repositories/selected_images_repository.dart';
-import 'dart:typed_data';
 
 class ImageEditCubit extends Cubit<ImageEditState> {
   final ImageEditService _imageEditService = ImageEditService();
@@ -386,7 +385,6 @@ class ImageEditCubit extends Cubit<ImageEditState> {
 
     final String furnitureId = state.furnitureId ?? "3fa85f64-5717-4562-b3fc-2c963f66afa6";
     
-    final String originalImg = state.originalImage ?? "";
     String originalImageUrl = state.originalImageUrl ?? "";
     String imageUrl = state.imageUrl ?? "";
 

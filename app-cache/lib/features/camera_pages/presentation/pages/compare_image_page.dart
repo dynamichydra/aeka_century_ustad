@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:century_ai/features/camera_pages/presentation/widgets/image_compare_slider.dart';
-import 'package:century_ai/core/constants/image_strings.dart';
-import 'package:century_ai/features/camera_pages/data/dummy_data.dart';
 
 import 'package:century_ai/db/repositories/edit_history_repository.dart';
 import 'package:century_ai/db/models/edit_history_data.dart';
@@ -385,55 +383,6 @@ class _CompareImagePageState extends State<CompareImagePage> {
           ),
         );
       },
-    );
-  }
-
-  Widget _buildOverlayButtons({
-    required double bottom,
-    required bool isGrid,
-    bool showRemove = false,
-    VoidCallback? onRemove,
-    VoidCallback? onEdit,
-  }) {
-    final double iconSize = isGrid ? 16 : 20;
-    final double padding = isGrid ? 6 : 8;
-
-    return Positioned(
-      bottom: bottom,
-      left: 0,
-      right: 0,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          // Edit Button
-          _buildCircleButton(
-            icon: Iconsax.edit_2,
-            onTap: onEdit ?? () => context.pop(),
-            size: iconSize,
-            padding: padding,
-          ),
-          const SizedBox(width: 8),
-
-          // Select Button (Tick)
-          _buildCircleButton(
-            icon: Iconsax.tick_circle,
-            onTap: () {}, // Save selection logic
-            size: iconSize,
-            padding: padding,
-          ),
-
-          if (showRemove) ...[
-            const SizedBox(width: 8),
-            // Close Button / Cancel
-            _buildCircleButton(
-              icon: Iconsax.close_circle,
-              onTap: onRemove ?? () {},
-              size: iconSize,
-              padding: padding,
-            ),
-          ],
-        ],
-      ),
     );
   }
 

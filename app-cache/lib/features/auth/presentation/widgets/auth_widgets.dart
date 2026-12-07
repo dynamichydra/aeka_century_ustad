@@ -10,13 +10,10 @@ abstract final class AuthAssets {
   static const bottomStars = 'assets/auth/bottom-stars.png';
   static const mascot = 'assets/auth/banner-man.png';
   static const carpenterMascot = 'assets/auth/carpenter-mascot.png';
-  static const onboarding1 = 'assets/auth/onbaording-1.png';
-  static const onboarding2Dark = 'assets/auth/onboarding-2-dark.png';
-  static const onboarding2Light = 'assets/auth/onboarding-2-light.png';
 }
 
 /// White page with the silver star decorations in the top-left and
-/// bottom-right corners, used behind onboarding, login and OTP.
+/// bottom-right corners, used behind login and OTP.
 class AuthDecoratedBackground extends StatelessWidget {
   final Widget child;
   final bool showBottomStars;

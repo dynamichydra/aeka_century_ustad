@@ -5,13 +5,11 @@ import 'package:century_ai/db/repositories/local_user_profile_repository.dart';
 import 'package:century_ai/features/auth/data/auth_storage.dart';
 import 'package:century_ai/features/auth/presentation/pages/login_page.dart';
 import 'package:century_ai/features/auth/presentation/pages/login_support_page.dart';
-import 'package:century_ai/features/auth/presentation/pages/onboarding_page.dart';
 import 'package:century_ai/features/auth/presentation/pages/otp_page.dart';
 import 'package:century_ai/features/auth/presentation/pages/profile_setup_page.dart';
 import 'package:century_ai/features/camera_pages/camera_pages.dart';
 import 'package:century_ai/features/camera_pages/presentation/pages/camera_tips_page.dart';
 import 'package:century_ai/features/home/home.dart';
-import 'package:century_ai/features/home/presentation/pages/home_2.dart';
 import 'package:century_ai/router/app_routes.dart';
 import 'package:century_ai/router/shell_route.dart';
 import 'package:flutter/material.dart';
@@ -22,8 +20,7 @@ import 'package:century_ai/cubit/products/products_cubit.dart';
 import 'package:century_ai/data/repositories/product_repository.dart';
 
 final GoRouter router = GoRouter(
-  // Signed-in users go straight home; everyone else to login. Onboarding is
-  // switched off for now (its route still exists).
+  // Signed-in users go straight home. Other users start at login.
   // Firebase restores the signed-in user during Firebase.initializeApp in
   // main(), before the router is first read.
   // Signed-in users without a complete profile go to profile setup first;
@@ -66,11 +63,6 @@ final GoRouter router = GoRouter(
           builder: (context, state) => HomeScreen(),
         ),
         GoRoute(
-          path: AppRoutes.home2,
-          name: "home 2",
-          builder: (context, state) => HomeScreen2(),
-        ),
-        GoRoute(
           path: AppRoutes.heart,
           name: "heart",
           builder: (context, state) => const HomeScreen(showFavoritesOnOpen: true),
@@ -79,20 +71,10 @@ final GoRouter router = GoRouter(
           path: AppRoutes.tips,
           builder: (context, state) => const CameraTipsPage(),
         ),
-        GoRoute(
-          path: AppRoutes.star,
-          name: "star",
-          builder: (context, state) => HomeScreen(),
-        ),
       ],
     ),
 
     // Auth Pages
-    GoRoute(
-      path: AppRoutes.onboarding,
-      name: "onboarding",
-      builder: (context, state) => const OnboardingPage(),
-    ),
     GoRoute(
       path: AppRoutes.login,
       name: "login",

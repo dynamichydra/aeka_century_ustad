@@ -48,7 +48,6 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
   File? _currentFile;
   String? _currentAsset;
   SelectedImageData? _currentSelection;
-  List<SelectedImageData> _exploreImages = [];
   final List<SelectedImageData> _history = [];
   bool _isImageLoading = false;
   bool _isLoading = false;
@@ -90,7 +89,6 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
       await FileImage(widget.imageFile).evict();
     } catch (_) {}
     await _hydrateCurrentSelectionFromDb();
-    await _loadExploreImages();
     _refreshSimilarProducts();
   }
 
@@ -203,17 +201,6 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
       });
     } catch (e) {
       debugPrint('Could not load the saved image');
-    }
-  }
-
-  Future<void> _loadExploreImages() async {
-    final owner = CurrentUser.ownerId;
-    final allImages = await SelectedImagesRepository.getAllImages();
-
-    if (mounted && CurrentUser.ownerId == owner) {
-      setState(() {
-        _exploreImages = allImages;
-      });
     }
   }
 
@@ -361,10 +348,6 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
     final file = File('${tempDir.path}/$fileName');
     await file.writeAsBytes(selectedImage.imageData);
     return _ResolvedPreviewImage(file: file);
-  }
-
-  Future<void> _handleEdit() async {
-    await _handleEditRoute(AppRoutes.imageEdit);
   }
 
   Future<void> _handleScrollEdit() async {
@@ -732,62 +715,6 @@ class _ImagePreviewPageState extends State<ImagePreviewPage> {
     );
   }
 
-  Widget _buildExploreThumbnail(SelectedImageData image) {
-    final savedPath = image.imagePath.trim();
-
-    if (savedPath.startsWith('assets/')) {
-      return Image.asset(
-        savedPath,
-        fit: BoxFit.cover,
-        height: double.infinity,
-        width: double.infinity,
-      );
-    }
-
-    if (savedPath.isNotEmpty) {
-      final file = File(savedPath);
-      if (file.existsSync()) {
-        return Image.file(
-          file,
-          fit: BoxFit.cover,
-          height: double.infinity,
-          width: double.infinity,
-          cacheWidth: 300, // Optimize thumbnail memory
-        );
-      }
-    }
-
-    if (image.imageData.isNotEmpty) {
-      return Image.memory(
-        Uint8List.fromList(image.imageData),
-        fit: BoxFit.cover,
-        height: double.infinity,
-        width: double.infinity,
-      );
-    }
-
-    return Container(
-      color: Colors.grey.shade300,
-      alignment: Alignment.center,
-      child: const Icon(Icons.image_not_supported_outlined),
-    );
-  }
-
-  Widget _buildBoundingBox({
-    required double top,
-    required double left,
-    required double width,
-    required double height,
-  }) {
-    return Positioned(
-      top: top,
-      left: left,
-      child: CustomPaint(
-        size: Size(width, height),
-        painter: _DashedRectPainter(),
-      ),
-    );
-  }
 }
 
 class _ResolvedPreviewImage {
@@ -795,52 +722,6 @@ class _ResolvedPreviewImage {
   final String? assetPath;
 
   const _ResolvedPreviewImage({this.file, this.assetPath});
-}
-
-class _DashedRectPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.white.withOpacity(0.8)
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
-
-    const dashWidth = 8.0;
-    const dashSpace = 5.0;
-
-    final path = Path();
-
-    for (double i = 0; i < size.width; i += dashWidth + dashSpace) {
-      path.moveTo(i, 0);
-      path.lineTo(i + dashWidth > size.width ? size.width : i + dashWidth, 0);
-    }
-
-    for (double i = 0; i < size.width; i += dashWidth + dashSpace) {
-      path.moveTo(i, size.height);
-      path.lineTo(
-        i + dashWidth > size.width ? size.width : i + dashWidth,
-        size.height,
-      );
-    }
-
-    for (double i = 0; i < size.height; i += dashWidth + dashSpace) {
-      path.moveTo(0, i);
-      path.lineTo(0, i + dashWidth > size.height ? size.height : i + dashWidth);
-    }
-
-    for (double i = 0; i < size.height; i += dashWidth + dashSpace) {
-      path.moveTo(size.width, i);
-      path.lineTo(
-        size.width,
-        i + dashWidth > size.height ? size.height : i + dashWidth,
-      );
-    }
-
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(CustomPainter oldDelegate) => false;
 }
 
 class DraggableImageViewer extends StatefulWidget {
@@ -1004,4 +885,3 @@ class _DraggableImageViewerState extends State<DraggableImageViewer> {
     );
   }
 }
-

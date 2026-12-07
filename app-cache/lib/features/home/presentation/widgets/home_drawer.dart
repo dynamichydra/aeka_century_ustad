@@ -105,7 +105,6 @@ class HomeDrawer extends StatelessWidget {
                     label: 'Home',
                     selected:
                         activePath == AppRoutes.home ||
-                        activePath == AppRoutes.home2 ||
                         activePath == AppRoutes.heart,
                     onTap: () => _go(context, AppRoutes.home),
                   ),

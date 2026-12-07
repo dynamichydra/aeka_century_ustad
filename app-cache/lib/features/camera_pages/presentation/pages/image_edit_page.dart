@@ -23,7 +23,6 @@ import 'package:century_ai/cubit/image_edit/image_edit_state.dart';
 import 'package:century_ai/router/app_routes.dart';
 import 'package:century_ai/features/camera_pages/data/models/edit_record.dart';
 import 'package:century_ai/features/camera_pages/data/services/user_edits_service.dart';
-import 'package:lottie/lottie.dart';
 import 'package:uuid/uuid.dart';
 import 'package:century_ai/db/repositories/edit_history_repository.dart';
 import 'package:material_symbols_icons/material_symbols_icons.dart';
@@ -122,7 +121,6 @@ class _ImageEditPageState extends State<ImageEditPage>
 
   final LaminateService _laminateApi = LaminateService();
   final LaminateCacheService _cacheService = LaminateCacheService();
-  bool _isEditVisible = true;
   bool _isLoadingTextures = false;
   bool _isPrecaching = false;
   bool _isUploading = false;
@@ -162,13 +160,10 @@ class _ImageEditPageState extends State<ImageEditPage>
   /// ID of the edit_history row that the current session is built upon.
   /// Null for the first edit on an original image.
   String? _parentEditId;
-  bool _isLoadingEdits = false;
 
   // ── Marching ants animation (preview mode) ────────────────────────────────
   late final AnimationController _marchingAntsController;
   ui.Image? _decodedMaskImage; // decoded mask for the preview painter
-  Path? _maskFillPath; // path for reverse selection overlay hole
-  Path? _maskEdgePath; // path for marching ants outline
 
   // Dummy versions fallback if no network edits yet
 
@@ -182,7 +177,6 @@ class _ImageEditPageState extends State<ImageEditPage>
   bool _isPanning = false;
   bool _interactingWithOverlay = false;
   double _initialPointerDistance = 1.0;
-  double _containScale = 1.0;
   double _minScale = 1.0;
   double _minZoomLimit = 1.0;
   double _initialScale = 1.0;
@@ -236,7 +230,6 @@ class _ImageEditPageState extends State<ImageEditPage>
           // TransformationController stays at identity — OverflowBox
           // centres the image in the Stack, matching BoxFit.cover visually at scale 1.0.
           _minScale = coverScale;
-          _containScale = containScale;
           _minZoomLimit = minZoom;
           // _initialScale stays 1.0 (the TC baseline for pinch gestures).
         });
@@ -250,9 +243,6 @@ class _ImageEditPageState extends State<ImageEditPage>
   }
 
   double get _currentDisplayScale {
-    // if (_hasAppliedOnce) {
-    //   return _containScale;
-    // }
     return _minScale;
   }
 
@@ -561,7 +551,6 @@ class _ImageEditPageState extends State<ImageEditPage>
 
   Future<void> _fetchUserEditHistory() async {
     if (CurrentUser.ownerId != _ownerId) return;
-    setState(() => _isLoadingEdits = true);
     try {
       // 1. Fetch from Network
       final allEdits = widget.image_id == null
@@ -604,7 +593,6 @@ class _ImageEditPageState extends State<ImageEditPage>
       if (mounted && CurrentUser.ownerId == _ownerId) {
         setState(() {
           _userEdits = merged;
-          _isLoadingEdits = false;
           // auto-select first one if available to show comparison
           if (_userEdits.isNotEmpty && _selectedIndicesNotifier.value.isEmpty) {
             _selectedIndicesNotifier.value = [0];
@@ -613,7 +601,6 @@ class _ImageEditPageState extends State<ImageEditPage>
       }
     } catch (e) {
       debugPrint("Error fetching user edits: $e");
-      if (mounted) setState(() => _isLoadingEdits = false);
     }
   }
 
@@ -841,9 +828,6 @@ class _ImageEditPageState extends State<ImageEditPage>
     }
   }
 
-  Map<String, List<String>> get _activeCategoriesMap =>
-      _textureController.activeCategoriesMap;
-
   List<String> categoriesRow1 = [""];
   List<String> categoriesRow2 = [""];
 
@@ -869,96 +853,6 @@ class _ImageEditPageState extends State<ImageEditPage>
       setState(() {
         categoriesRow2 = _textureController.getSubCategories(categoryName);
       });
-    }
-  }
-
-  // ── Mask decoding for preview painter ──────────────────────────────────────
-  Future<void> _decodeMaskImage(Uint8List bytes) async {
-    try {
-      final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      final image = frame.image;
-
-      final byteData = await image.toByteData(
-        format: ui.ImageByteFormat.rawRgba,
-      );
-      final Path fillPath = Path();
-      final Path edgePath = Path();
-
-      if (byteData != null) {
-        int whiteCount = 0;
-        int blackCount = 0;
-        final int width = image.width;
-        final int height = image.height;
-
-        bool isWhite(int x, int y) {
-          if (x < 0 || x >= width || y < 0 || y >= height) return false;
-          final int offset = (y * width + x) * 4;
-          final int r = byteData.getUint8(offset);
-          final int g = byteData.getUint8(offset + 1);
-          final int b = byteData.getUint8(offset + 2);
-          return r > 200 && g > 200 && b > 200; // luminance threshold
-        }
-
-        for (int y = 0; y < height; y++) {
-          int startX = -1;
-          for (int x = 0; x < width; x++) {
-            final white = isWhite(x, y);
-            if (white) {
-              whiteCount++;
-              if (startX == -1) startX = x;
-
-              // Check if edge
-              if (!isWhite(x - 1, y) ||
-                  !isWhite(x + 1, y) ||
-                  !isWhite(x, y - 1) ||
-                  !isWhite(x, y + 1)) {
-                edgePath.addRect(
-                  Rect.fromLTWH(x.toDouble() - 1, y.toDouble() - 1, 3.0, 3.0),
-                );
-              }
-            } else {
-              blackCount++;
-              if (startX != -1) {
-                fillPath.addRect(
-                  Rect.fromLTRB(
-                    startX.toDouble(),
-                    y.toDouble(),
-                    x.toDouble(),
-                    (y + 1).toDouble(),
-                  ),
-                );
-                startX = -1;
-              }
-            }
-          }
-          if (startX != -1) {
-            fillPath.addRect(
-              Rect.fromLTRB(
-                startX.toDouble(),
-                y.toDouble(),
-                width.toDouble(),
-                (y + 1).toDouble(),
-              ),
-            );
-          }
-        }
-
-        debugPrint('--- Mask Pixel Stats ---');
-        debugPrint('Mask Width: $width | Height: $height');
-        debugPrint('White Pixels: $whiteCount | Black Pixels: $blackCount');
-      }
-
-      if (mounted) {
-        setState(() {
-          _decodedMaskImage?.dispose();
-          _decodedMaskImage = image;
-          _maskFillPath = fillPath;
-          _maskEdgePath = edgePath;
-        });
-      }
-    } catch (e) {
-      debugPrint('❌ _decodeMaskImage error: $e');
     }
   }
 
@@ -1151,7 +1045,6 @@ class _ImageEditPageState extends State<ImageEditPage>
             builder: (context, state) {
               final bool canUndo =
                   state.generatedHistory.isNotEmpty || (_parentEditId != null);
-              final bool canRedo = state.redoHistory.isNotEmpty;
               final bool isApplying =
                   state.isApplyLoading ||
                   _isPrecaching ||
@@ -1389,46 +1282,6 @@ class _ImageEditPageState extends State<ImageEditPage>
                         ),
                       ),
                     ),
-                    // const SizedBox(width: 8),
-                    // Opacity(
-                    //   opacity: canRedo ? 1.0 : 0.4,
-                    //   child: GestureDetector(
-                    //     onTap: canRedo ? () => _handleRedo(state) : null,
-                    //     child: Container(
-                    //       padding: const EdgeInsets.symmetric(
-                    //         horizontal: 10,
-                    //         vertical: 4,
-                    //       ),
-                    //       decoration: BoxDecoration(
-                    //         color: Colors.white,
-                    //         borderRadius: BorderRadius.circular(20),
-                    //         border: Border.all(
-                    //           color: Colors.grey.shade300,
-                    //           width: 0.8,
-                    //         ),
-                    //       ),
-                    //       child: Row(
-                    //         mainAxisSize: MainAxisSize.min,
-                    //         children: [
-                    //           Icon(
-                    //             Symbols.redo, // Curved arrow pointing right
-                    //             color: Colors.black.withOpacity(0.7),
-                    //             size: 12,
-                    //           ),
-                    //           const SizedBox(width: 4),
-                    //           Text(
-                    //             "Redo",
-                    //             style: TextStyle(
-                    //               fontSize: 10,
-                    //               fontWeight: FontWeight.w500,
-                    //               color: Colors.black.withOpacity(0.7),
-                    //             ),
-                    //           ),
-                    //         ],
-                    //       ),
-                    //     ),
-                    //   ),
-                    // ),
                   ],
                 ),
               );
@@ -1514,127 +1367,8 @@ class _ImageEditPageState extends State<ImageEditPage>
           RepaintBoundary(child: _buildTextureSelection()),
           if (_selection != null) ...[
             const SizedBox(height: 8),
-            // _buildAreaInputSection(),
           ],
           const SizedBox(height: 10),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAreaInputSection() {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.black12, width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.02),
-            blurRadius: 4,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.square_foot, color: TColors.primary, size: 16),
-              const SizedBox(width: 6),
-              const Text(
-                "Laminate Area Required",
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black87,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      "System Prediction",
-                      style: TextStyle(
-                        fontSize: 9,
-                        color: Colors.black45,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _systemArea != null ? "$_systemArea sq. ft." : "--",
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.black87,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      "User Override",
-                      style: TextStyle(
-                        fontSize: 9,
-                        color: Colors.black45,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    SizedBox(
-                      height: 36,
-                      child: TextField(
-                        controller: _areaController,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: InputDecoration(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 0,
-                          ),
-                          suffixText: "sq. ft.",
-                          suffixStyle: const TextStyle(
-                            fontSize: 9,
-                            color: Colors.black45,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: const BorderSide(color: Colors.black12),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: const BorderSide(
-                              color: TColors.primary,
-                            ),
-                          ),
-                        ),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
         ],
       ),
     );
@@ -2136,7 +1870,6 @@ class _ImageEditPageState extends State<ImageEditPage>
             onTap:
                 onEdit ??
                 () => setState(() {
-                  _isEditVisible = true;
                   _compareExpanded = false;
                   _editExpanded = true;
                 }),
@@ -2240,10 +1973,6 @@ class _ImageEditPageState extends State<ImageEditPage>
               );
               _dragStart = localPos;
               final Rect imageRect = _getImageRect(context);
-              final double imgL = imageRect.left;
-              final double imgR = imageRect.right;
-              final double imgT = imageRect.top;
-              final double imgB = imageRect.bottom;
               final Size viewSize = _getViewSize(context);
 
               final Offset vpPos = MatrixUtils.transformPoint(matrix, localPos);
@@ -3004,7 +2733,6 @@ class _ImageEditPageState extends State<ImageEditPage>
             // Viewport-bounded blur overlay
             Builder(
               builder: (context) {
-                final Size viewSize = _getViewSize(context);
                 final Rect visibleImgRect = _getVisibleImageRect(context);
 
                 Rect? vpSel;
@@ -3066,73 +2794,6 @@ class _ImageEditPageState extends State<ImageEditPage>
               ),
           ],
 
-          if (_selection != null && !(state.isApplyLoading || _isPrecaching))
-            Builder(
-              builder: (context) {
-                final Size viewSize = _getViewSize(context);
-                final double vpW = viewSize.width;
-                final double vpH = viewSize.height;
-                final Matrix4 matrix = _transformationController.value;
-
-                final Offset vpTopLeft = MatrixUtils.transformPoint(
-                  matrix,
-                  Offset(_selection!.left, _selection!.top),
-                );
-                final Offset vpBottomRight = MatrixUtils.transformPoint(
-                  matrix,
-                  Offset(
-                    _selection!.left + _selection!.width,
-                    _selection!.top + _selection!.height,
-                  ),
-                );
-                final Rect vpSelection = Rect.fromPoints(
-                  vpTopLeft,
-                  vpBottomRight,
-                );
-
-                // Calculate positions for Width and Height cards using priorities
-                final double widthCardW = _editingWidth ? 110.0 : 80.0;
-                final double widthCardH = 40.0;
-                final Rect visibleImgRectOverlay = _getVisibleImageRect(
-                  context,
-                );
-                final Offset widthCardPos = _getWidthCardPosition(
-                  vpSelection: vpSelection,
-                  cardW: widthCardW,
-                  cardH: widthCardH,
-                  vpW: vpW,
-                  vpH: vpH,
-                  visibleImageRect: visibleImgRectOverlay,
-                );
-
-                final double heightCardW = _editingHeight ? 110.0 : 80.0;
-                final double heightCardH = 40.0;
-                final Offset heightCardPos = _getHeightCardPosition(
-                  vpSelection: vpSelection,
-                  cardW: heightCardW,
-                  cardH: heightCardH,
-                  vpW: vpW,
-                  vpH: vpH,
-                  visibleImageRect: visibleImgRectOverlay,
-                );
-
-                // Decide whether dashed lines (measurement axes) should be Top/Bottom or Left/Right
-                // Width dashed line is top or bottom of the selection based on chosen card position
-                final bool widthAxisAtTop = widthCardPos.dy < vpSelection.top;
-                final double horizontalArrowTop = widthAxisAtTop
-                    ? vpSelection.top - 18
-                    : vpSelection.bottom + 8;
-
-                // Height dashed line is left or right of the selection based on chosen card position
-                final bool heightAxisAtLeft =
-                    heightCardPos.dx < vpSelection.left;
-                final double verticalArrowLeft = heightAxisAtLeft
-                    ? vpSelection.left - 18
-                    : vpSelection.right + 8;
-
-                return const SizedBox.shrink();
-              },
-            ),
           // Zoom Controls
           Positioned(
             bottom: 24,
@@ -3202,7 +2863,6 @@ class _ImageEditPageState extends State<ImageEditPage>
         }
       });
     } else if (_parentEditId != null) {
-      setState(() => _isLoadingEdits = true);
       try {
         final parentRecord = await EditHistoryRepository.getEditById(
           _parentEditId!,
@@ -3251,38 +2911,8 @@ class _ImageEditPageState extends State<ImageEditPage>
         }
       } catch (e) {
         debugPrint("❌ Error performing database undo: $e");
-      } finally {
-        setState(() => _isLoadingEdits = false);
       }
     }
-  }
-
-  Future<void> _handleRedo(ImageEditState state) async {
-    if (state.redoHistory.isNotEmpty) {
-      context.read<ImageEditCubit>().redoLastEdit();
-      final newState = context.read<ImageEditCubit>().state;
-      setState(() {
-        _currentAssetPreview = newState.editedImageFile;
-        _baseImage =
-            newState.editedImageFile ??
-            newState.originalImage ??
-            widget.imageFile.path;
-        if (newState.generatedHistory.isNotEmpty) {
-          _hasNewUnappliedEdit = true;
-        }
-      });
-    }
-  }
-
-  void _recalculateArea() {
-    final double val = MeasurementService.calculateAreaInSqFt(
-      _customWidthInches,
-      _customHeightInches,
-    );
-    setState(() {
-      _systemArea = val;
-      _areaController.text = val.toString();
-    });
   }
 
   void _notifyCubitOfSelection() {
@@ -3321,154 +2951,6 @@ class _ImageEditPageState extends State<ImageEditPage>
     context.read<ImageEditCubit>().selectArea(areaData);
   }
 
-  Widget _buildDisplayLabel({
-    required double value,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.00),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              "${value.round()} in",
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(width: 4),
-            const Icon(Icons.edit, color: Colors.white, size: 12),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInlineEditor({
-    required TextEditingController controller,
-    required VoidCallback onSave,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.15),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 36,
-            height: 28,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: Colors.grey.shade100,
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: Colors.grey.shade300, width: 0.8),
-            ),
-            child: TextField(
-              controller: controller,
-              keyboardType: TextInputType.number,
-              autofocus: true,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: Colors.black,
-              ),
-              decoration: const InputDecoration(
-                contentPadding: EdgeInsets.zero,
-                isDense: true,
-                border: InputBorder.none,
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          const Text(
-            "in",
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              color: Colors.black,
-            ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: onSave,
-            child: Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: const Color(
-                  0xFFE53935,
-                ), // Century Ply brand red checkmark button
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: const Icon(Icons.check, color: Colors.white, size: 14),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildGeneratingBlock() {
-    return Container(
-      width: double.infinity,
-      height: MediaQuery.of(context).size.height * 0.40,
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.4),
-        image: DecorationImage(
-          image: _baseImage.startsWith('http')
-              ? NetworkImage(_baseImage) as ImageProvider
-              : FileImage(File(_baseImage)),
-          fit: BoxFit.cover,
-        ),
-      ),
-      child: ClipRRect(
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            color: Colors.black.withOpacity(0.3),
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Premium AI Lottie Animation (Local)
-                  Lottie.asset(
-                    'assets/images/animations/ai_star_ui_animation.json',
-                    height: 180,
-                    fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) {
-                      return const CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 2,
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildZoomButton({
     required IconData icon,
     required VoidCallback onTap,
@@ -3489,22 +2971,6 @@ class _ImageEditPageState extends State<ImageEditPage>
           ],
         ),
         child: Icon(icon, color: Colors.black, size: 24),
-      ),
-    );
-  }
-
-  Widget _buildDashedBox({
-    required double top,
-    required double left,
-    required double width,
-    required double height,
-  }) {
-    return Positioned(
-      top: top,
-      left: left,
-      child: CustomPaint(
-        size: Size(width, height),
-        painter: _DashedRectPainter(),
       ),
     );
   }
@@ -5312,56 +4778,6 @@ class _ImageEditPageState extends State<ImageEditPage>
   }
 }
 
-class _DashedRectPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.white.withOpacity(0.8)
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
-
-    const dashWidth = 8.0;
-    const dashSpace = 5.0;
-
-    final path = Path();
-
-    // Top line
-    for (double i = 0; i < size.width; i += dashWidth + dashSpace) {
-      path.moveTo(i, 0);
-      path.lineTo(i + dashWidth > size.width ? size.width : i + dashWidth, 0);
-    }
-
-    // Bottom line
-    for (double i = 0; i < size.width; i += dashWidth + dashSpace) {
-      path.moveTo(i, size.height);
-      path.lineTo(
-        i + dashWidth > size.width ? size.width : i + dashWidth,
-        size.height,
-      );
-    }
-
-    // Left line
-    for (double i = 0; i < size.height; i += dashWidth + dashSpace) {
-      path.moveTo(0, i);
-      path.lineTo(0, i + dashWidth > size.height ? size.height : i + dashWidth);
-    }
-
-    // Right line
-    for (double i = 0; i < size.height; i += dashWidth + dashSpace) {
-      path.moveTo(size.width, i);
-      path.lineTo(
-        size.width,
-        i + dashWidth > size.height ? size.height : i + dashWidth,
-      );
-    }
-
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(CustomPainter oldDelegate) => false;
-}
-
 class SelectionPainter extends CustomPainter {
   final Rect? selection;
   final Rect imageRect;
@@ -5629,85 +5045,6 @@ class MarchingAntsMaskPainter extends CustomPainter {
 }
 
 extension on _ImageEditPageState {
-  Widget _buildPreviewApprovalBar(ImageEditState state) {
-    return Container(
-      color: Colors.white,
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Text(
-            "Does this look right?",
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: Colors.black87,
-            ),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            "The laminate will be applied to the highlighted area.",
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: Colors.black54),
-          ),
-          const SizedBox(height: 24),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              // Cancel Button
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    context.read<ImageEditCubit>().undoLastEdit();
-                  },
-                  icon: const Icon(Icons.close, size: 18, color: Colors.red),
-                  label: const Text(
-                    "Cancel",
-                    style: TextStyle(
-                      color: Colors.red,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Colors.red),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              // Accept Button
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    // V4: image is already applied, just dismiss
-                    Navigator.of(context).pop();
-                  },
-                  icon: const Icon(Icons.check, size: 18, color: Colors.white),
-                  label: const Text(
-                    "Accept",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: TColors.primary,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class DashedLinePainter extends CustomPainter {
