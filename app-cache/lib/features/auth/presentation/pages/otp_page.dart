@@ -43,7 +43,14 @@ class _OtpPageState extends State<OtpPage> {
     });
     // Focus straight away so iOS shows the "From Messages" code suggestion.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _otpFocus.requestFocus();
+      if (!mounted) return;
+      final state = context.read<AuthCubit>().state;
+      // Firebase may finish while the OTP route is being mounted.
+      if (state.status == AuthStatus.authenticated) {
+        _onAuthenticated(state);
+      } else {
+        _otpFocus.requestFocus();
+      }
     });
   }
 
@@ -63,6 +70,7 @@ class _OtpPageState extends State<OtpPage> {
     await cubit.requestOtp(widget.phone);
     if (!mounted) return;
     if (cubit.state.status == AuthStatus.otpSent) {
+      _otpFocus.requestFocus();
       TLoaders.customToast(context: context, message: 'OTP sent again');
     } else if (cubit.state.status == AuthStatus.error) {
       TLoaders.errorSnackBar(
@@ -210,8 +218,8 @@ class _SentToLine extends StatelessWidget {
   }
 }
 
-/// Underlined digit slots backed by one hidden text field, so paste and
-/// iOS one-time-code autofill keep working. The slot being typed in shows a
+/// Underlined digit slots backed by one editable text field for paste and
+/// one-time-code autofill. The slot being typed in shows a
 /// blinking text cursor. Filling every slot does not verify; the user taps
 /// Verify.
 class _OtpBoxes extends StatefulWidget {
@@ -309,13 +317,13 @@ class _OtpBoxesState extends State<_OtpBoxes>
             ),
           ),
           Positioned.fill(
-            child: Opacity(
-              opacity: 0,
+            child: AutofillGroup(
               child: TextField(
                 controller: widget.controller,
                 focusNode: widget.focusNode,
                 keyboardType: TextInputType.number,
                 autofillHints: const [AutofillHints.oneTimeCode],
+                style: const TextStyle(color: Colors.transparent),
                 inputFormatters: [
                   FilteringTextInputFormatter.digitsOnly,
                   LengthLimitingTextInputFormatter(widget.length),

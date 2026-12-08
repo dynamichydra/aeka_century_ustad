@@ -171,7 +171,7 @@ class AuthRepository {
       'providerId': c.providerId,
       'signInMethod': c.signInMethod,
       'verificationId': c.verificationId,
-      'smsCode': c.smsCode,
+      'hasSmsCode': c.smsCode != null,
       'token': c.token,
       'accessToken': c.accessToken,
     });
