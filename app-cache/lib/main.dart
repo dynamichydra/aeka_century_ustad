@@ -70,25 +70,37 @@ class MyApp extends StatelessWidget {
           BlocProvider(create: (_) => ProfileCubit(_deps.userProfileRepository)),
           BlocProvider(create: (context) => UploadCubit(context.read<UploadRepository>())),
         ],
-        child: BlocListener<NetworkCubit, List<ConnectivityResult>>(
-          listener: (context, state) {
-            if (state.contains(ConnectivityResult.none)) {
-              TLoaders.customToast(
-                context: context,
-                message: 'No Internet Connection',
-              );
-            }
-          },
-          child: MaterialApp.router(
-            title: 'Century Decor Studio',
-            debugShowCheckedModeBanner: false,
-            themeMode: ThemeMode.light,
-            theme: TAppTheme.lightTheme,
-            darkTheme: TAppTheme.darkTheme,
-            routerConfig: router,
-          ),
+        child: MaterialApp.router(
+          title: 'Century Decor Studio',
+          debugShowCheckedModeBanner: false,
+          themeMode: ThemeMode.light,
+          theme: TAppTheme.lightTheme,
+          darkTheme: TAppTheme.darkTheme,
+          routerConfig: router,
+          builder: buildOfflineConnectionNotice,
         ),
       ),
     );
   }
+}
+
+/// Attach the listener inside MaterialApp's ScaffoldMessenger.
+Widget buildOfflineConnectionNotice(BuildContext context, Widget? child) {
+  return BlocListener<NetworkCubit, List<ConnectivityResult>>(
+    listenWhen: (previous, current) =>
+        !previous.contains(ConnectivityResult.none) &&
+        current.contains(ConnectivityResult.none),
+    listener: (context, state) {
+      final binding = WidgetsBinding.instance;
+      binding.addPostFrameCallback((_) {
+        if (!context.mounted ||
+            !context.read<NetworkCubit>().state.contains(ConnectivityResult.none)) {
+          return;
+        }
+        TLoaders.customToast(context: context, message: 'No Internet Connection');
+      });
+      binding.ensureVisualUpdate();
+    },
+    child: child,
+  );
 }
