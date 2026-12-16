@@ -189,4 +189,12 @@ class LocalUserProfileRepository {
     final file = await photoFile(fileName);
     if (file != null) await file.delete();
   }
+
+  /// Removes profile data stored on this device after account deletion.
+  static Future<void> deleteProfile(String uid, {String? photoFileName}) async {
+    final db = await DbCore.database;
+    await db.delete(tableName, where: 'uid = ?', whereArgs: [uid]);
+    await deletePhoto(photoFileName);
+    if (FirebaseAuth.instance.currentUser?.uid == uid) clearCurrent();
+  }
 }

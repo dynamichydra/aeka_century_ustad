@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:iconsax/iconsax.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -20,6 +21,11 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   final _phoneController = TextEditingController();
+  bool _acceptedTerms = false;
+
+  static final _termsUri = Uri.parse(
+    'https://www.centuryply.com/terms-&-conditions',
+  );
 
   @override
   void initState() {
@@ -29,6 +35,15 @@ class _LoginPageState extends State<LoginPage> {
 
   Future<void> _requestOtp() async {
     FocusScope.of(context).unfocus();
+    if (!_acceptedTerms) {
+      TLoaders.errorSnackBar(
+        context: context,
+        title: 'Accept terms to continue',
+        message: 'Please accept the terms and conditions before requesting an OTP.',
+      );
+      return;
+    }
+
     final phone = _phoneController.text.trim();
     if (!RegExp(r'^[6-9]\d{9}$').hasMatch(phone)) {
       TLoaders.errorSnackBar(
@@ -59,6 +74,10 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
+  Future<void> _openTerms() async {
+    await launchUrl(_termsUri, mode: LaunchMode.externalApplication);
+  }
+
   @override
   void dispose() {
     _phoneController.dispose();
@@ -73,6 +92,7 @@ class _LoginPageState extends State<LoginPage> {
 
     return Scaffold(
       body: AuthFormLayout(
+        loginLayout: true,
         form: _PhoneField(
           controller: _phoneController,
           onSubmitted: (_) => _requestOtp(),
@@ -80,23 +100,58 @@ class _LoginPageState extends State<LoginPage> {
         button: AuthPrimaryButton(
           label: 'Get OTP',
           loading: loading,
-          onPressed: _requestOtp,
+          onPressed: _acceptedTerms ? _requestOtp : null,
         ),
-        belowButton: Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          children: [
-            TextButton(
-              onPressed: () => context.push(AppRoutes.loginLimitPreview),
-              child: const Text('Login limit reached'),
-            ),
-            TextButton(
-              onPressed: () => context.push(AppRoutes.noAccountPreview),
-              child: const Text('No account found'),
-            ),
-          ],
+        beforeButton: _TermsAcceptance(
+          accepted: _acceptedTerms,
+          onChanged: (accepted) => setState(() => _acceptedTerms = accepted),
+          onOpenTerms: _openTerms,
         ),
       ),
+    );
+  }
+}
+
+class _TermsAcceptance extends StatelessWidget {
+  final bool accepted;
+  final ValueChanged<bool> onChanged;
+  final VoidCallback onOpenTerms;
+
+  const _TermsAcceptance({
+    required this.accepted,
+    required this.onChanged,
+    required this.onOpenTerms,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Checkbox(
+          value: accepted,
+          onChanged: (value) => onChanged(value ?? false),
+          activeColor: TColors.vividRed,
+          visualDensity: VisualDensity.compact,
+        ),
+        const Text(
+          'I accept ',
+          style: TextStyle(fontSize: 14, color: Color(0xFF888888)),
+        ),
+        TextButton(
+          onPressed: onOpenTerms,
+          style: TextButton.styleFrom(
+            foregroundColor: TColors.vividRed,
+            padding: EdgeInsets.zero,
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text(
+            'terms & conditions',
+            style: TextStyle(fontSize: 14),
+          ),
+        ),
+      ],
     );
   }
 }

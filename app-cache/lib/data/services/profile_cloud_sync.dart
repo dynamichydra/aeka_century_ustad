@@ -28,6 +28,26 @@ abstract final class ProfileCloudSync {
   static Reference _detailsRef(String uid) =>
       FirebaseStorage.instance.ref('users/$uid/profile.json');
 
+  /// Removes the profile objects stored for a user before deleting Auth.
+  static Future<void> delete(String uid) async {
+    for (final reference in [_detailsRef(uid), _photoRef(uid)]) {
+      try {
+        await reference.delete().timeout(_timeout);
+      } on FirebaseException catch (error) {
+        if (error.code != 'object-not-found') {
+          // Storage rules or a transient storage outage must not prevent the
+          // authenticated account itself from being deleted.
+          debugPrint(
+            '☁️ [Profile] Could not delete ${reference.name} '
+            '(Firebase Storage ${error.code})',
+          );
+        }
+      } catch (error) {
+        debugPrint('☁️ [Profile] Could not delete ${reference.name}: $error');
+      }
+    }
+  }
+
   /// Saves name, email, phone and (when given) a new photo to Firebase.
   static Future<void> push(UserProfileData profile, {File? newPhoto}) async {
     final user = FirebaseAuth.instance.currentUser;

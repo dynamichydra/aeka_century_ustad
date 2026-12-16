@@ -142,7 +142,9 @@ class AuthPrimaryButton extends StatelessWidget {
         ],
       ),
       child: Material(
-        color: TColors.vividRed,
+        color: onPressed == null
+            ? const Color(0xFFBDBDBD)
+            : TColors.vividRed,
         borderRadius: BorderRadius.circular(30),
         child: InkWell(
           borderRadius: BorderRadius.circular(30),
@@ -178,6 +180,8 @@ class AuthPrimaryButton extends StatelessWidget {
 class AuthFormLayout extends StatelessWidget {
   final Widget form;
   final Widget button;
+  final Widget? beforeButton;
+  final bool loginLayout;
 
   final Widget? belowButton;
 
@@ -185,6 +189,8 @@ class AuthFormLayout extends StatelessWidget {
     super.key,
     required this.form,
     required this.button,
+    this.loginLayout = false,
+    this.beforeButton,
     this.belowButton,
   });
 
@@ -202,19 +208,25 @@ class AuthFormLayout extends StatelessWidget {
     final footerPadding = belowButton == null ? 56 * k : 8.0;
     final bottomGap = math.max(
       bottomInset,
-      keyboardOpen ? 24.0 : footerPadding,
+      keyboardOpen
+          ? 24.0
+          : (loginLayout ? 150 * k : footerPadding),
     );
+    final mascotScale =
+        (MediaQuery.sizeOf(context).width / 390).clamp(0.8, 1.15);
 
     return AuthDecoratedBackground(
       showBottomStars: !keyboardOpen,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: () => FocusScope.of(context).unfocus(),
-        child: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: CustomScrollView(
+      child: Stack(
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: CustomScrollView(
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               slivers: [
                 SliverToBoxAdapter(
@@ -251,13 +263,9 @@ class AuthFormLayout extends StatelessWidget {
                           ? MainAxisAlignment.start
                           : MainAxisAlignment.end,
                       children: [
-                        if (!keyboardOpen) ...[
-                          Image.asset(
-                            AuthAssets.mascot,
-                            height: 115 * k.clamp(0.8, 1.0),
-                            excludeFromSemantics: true,
-                          ),
-                          SizedBox(height: 28 * k),
+                        if (beforeButton != null) ...[
+                          beforeButton!,
+                          const SizedBox(height: 8),
                         ],
                         button,
                         if (belowButton != null) ...[
@@ -269,9 +277,21 @@ class AuthFormLayout extends StatelessWidget {
                   ),
                 ),
               ],
+                ),
+              ),
             ),
           ),
-        ),
+          if (!keyboardOpen)
+            Positioned(
+              left: 6,
+              bottom: -10 * mascotScale,
+              child: Image.asset(
+                AuthAssets.carpenterMascot,
+                width: 96 * mascotScale,
+                excludeFromSemantics: true,
+              ),
+            ),
+        ],
       ),
     );
   }

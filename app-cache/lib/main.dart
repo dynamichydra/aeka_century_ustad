@@ -14,6 +14,7 @@ import 'package:century_ai/core/theme/theme.dart';
 import 'package:century_ai/data/repositories/upload_repository.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -26,6 +27,11 @@ import 'package:get_storage/get_storage.dart';
 void main() async{
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
+  PlatformDispatcher.instance.onError = (error, stack) {
+    FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+    return true;
+  };
   if (kDebugMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     // Local Android builds can receive a rejected Play Integrity verdict.
     await FirebaseAuth.instance.setSettings(forceRecaptchaFlow: true);

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/data/services/profile_cloud_sync.dart';
+import 'package:century_ai/features/auth/data/auth_storage.dart';
 import 'package:century_ai/db/models/user_profile_data.dart';
 import 'package:century_ai/db/repositories/local_user_profile_repository.dart';
 import 'package:century_ai/features/auth/presentation/widgets/auth_widgets.dart';
@@ -9,9 +11,21 @@ import 'package:century_ai/router/app_routes.dart';
 import 'package:century_ai/utils/popups/loaders.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:image_picker/image_picker.dart';
+
+typedef _DeleteCodeSender =
+    Future<({String? verificationId, PhoneAuthCredential? credential})>
+    Function(String phone);
+
+String _normalizeIndianPhone(String value) {
+  final digits = value.replaceAll(RegExp(r'\D'), '');
+  return digits.startsWith('91') && digits.length == 12
+      ? digits.substring(2)
+      : digits;
+}
 
 /// The user's profile, saved in the local SQLite database (the name is also
 /// set as the Firebase display name).
@@ -54,11 +68,162 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
   File? _pickedPhoto;
 
   bool _saving = false;
+  bool _deletingAccount = false;
+  bool _deleteProcessing = false;
 
   /// Fields are editable; always true during first-time setup.
   late bool _editing = !widget.viewMode;
 
   User? get _user => FirebaseAuth.instance.currentUser;
+
+  Future<void> _deleteAccount() async {
+    final user = _user;
+    final phone = user?.phoneNumber;
+    if (user == null || phone == null || phone.isEmpty) {
+      _showDeleteError('This account does not have a phone number to verify.');
+      return;
+    }
+
+    setState(() => _deletingAccount = true);
+    var stage = 'phone verification';
+    var deletionSucceeded = false;
+    try {
+      final credential = await _showDeleteVerificationSheet(phone);
+      if (!mounted || credential == null) return;
+      setState(() => _deleteProcessing = true);
+      stage = 'phone reauthentication';
+      await user.reauthenticateWithCredential(credential);
+      final currentUser = FirebaseAuth.instance.currentUser;
+      if (currentUser?.uid != user.uid ||
+          _normalizeIndianPhone(currentUser?.phoneNumber ?? '') !=
+              _normalizeIndianPhone(phone)) {
+        throw FirebaseAuthException(
+          code: 'user-mismatch',
+          message:
+              'The verified phone does not belong to the signed-in account.',
+        );
+      }
+
+      stage = 'profile data cleanup';
+      final profile = await LocalUserProfileRepository.getProfile(user.uid);
+      // Cleanup is best effort: a Storage rule or outage must not stop the
+      // Firebase Authentication account from being deleted.
+      await ProfileCloudSync.delete(user.uid);
+
+      stage = 'Firebase Auth account deletion';
+      await user.delete();
+      await AuthStorage.clearSession();
+      LocalUserProfileRepository.clearCurrent();
+      try {
+        await LocalUserProfileRepository.deleteProfile(
+          user.uid,
+          photoFileName: profile?.photoFileName,
+        );
+      } catch (_) {
+        // Auth is already deleted; local cleanup must not block sign-out.
+      }
+      deletionSucceeded = true;
+      if (mounted) context.go(AppRoutes.login);
+    } on FirebaseAuthException catch (error) {
+      debugPrint(
+        '[Account deletion] $stage failed (Firebase Auth ${error.code})',
+      );
+      _showDeleteError(_deleteErrorMessage(error));
+    } on FirebaseException catch (error) {
+      debugPrint(
+        '[Account deletion] $stage failed (Firebase ${error.code}): ${error.message}',
+      );
+      _showDeleteError(
+        'Could not complete $stage (Firebase ${error.code}). '
+        '${error.message ?? 'Please try again.'}',
+      );
+    } catch (_) {
+      debugPrint('[Account deletion] $stage failed with an unexpected error.');
+      _showDeleteError('Could not delete the account. Please try again.');
+    } finally {
+      if (mounted && !deletionSucceeded) {
+        setState(() {
+          _deletingAccount = false;
+          _deleteProcessing = false;
+        });
+      }
+    }
+  }
+
+  Future<PhoneAuthCredential?> _showDeleteVerificationSheet(
+    String registeredPhone,
+  ) async {
+    return showModalBottomSheet<PhoneAuthCredential>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: TColors.pureWhite,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _DeleteAccountVerificationSheet(
+        registeredPhone: registeredPhone,
+        sendCode: _sendDeleteVerificationCode,
+        authErrorMessage: _deleteErrorMessage,
+      ),
+    );
+  }
+
+  Future<({String? verificationId, PhoneAuthCredential? credential})>
+  _sendDeleteVerificationCode(String phone) async {
+    final completer =
+        Completer<
+          ({String? verificationId, PhoneAuthCredential? credential})
+        >();
+    await FirebaseAuth.instance.verifyPhoneNumber(
+      phoneNumber: phone,
+      timeout: const Duration(seconds: 60),
+      verificationCompleted: (credential) {
+        if (!completer.isCompleted) {
+          completer.complete((verificationId: null, credential: credential));
+        }
+      },
+      verificationFailed: (error) {
+        if (!completer.isCompleted) completer.completeError(error);
+      },
+      codeSent: (verificationId, _) {
+        if (!completer.isCompleted) {
+          completer.complete((
+            verificationId: verificationId,
+            credential: null,
+          ));
+        }
+      },
+      codeAutoRetrievalTimeout: (verificationId) {
+        if (!completer.isCompleted) {
+          completer.complete((
+            verificationId: verificationId,
+            credential: null,
+          ));
+        }
+      },
+    );
+    return completer.future;
+  }
+
+  void _showDeleteError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _deleteErrorMessage(FirebaseAuthException error) =>
+      switch (error.code) {
+        'invalid-verification-code' => 'That verification code is incorrect.',
+        'session-expired' => 'That code expired. Please request a new one.',
+        'requires-recent-login' =>
+          'Please sign in again and retry account deletion.',
+        'user-mismatch' =>
+          'The verified phone number does not match the signed-in account.',
+        _ =>
+          error.message ?? 'Could not verify your phone or delete the account.',
+      };
 
   @override
   void initState() {
@@ -268,137 +433,387 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
           ),
         ],
       ),
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: () => FocusScope.of(context).unfocus(),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: _ProfilePhoto(photo: photo, onTap: _pickPhoto),
-                  ),
-                  const SizedBox(height: 14),
-                  if (_editing)
-                    Center(
-                      child: GestureDetector(
-                        onTap: _pickPhoto,
-                        child: const Text(
-                          'Edit',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF555555),
+      body: Stack(
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: _ProfilePhoto(photo: photo, onTap: _pickPhoto),
+                      ),
+                      const SizedBox(height: 14),
+                      if (_editing)
+                        Center(
+                          child: GestureDetector(
+                            onTap: _pickPhoto,
+                            child: const Text(
+                              'Edit',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF555555),
+                              ),
+                            ),
                           ),
+                        )
+                      else
+                        _NameHeader(
+                          name: '${_firstName.text} ${_lastName.text}'.trim(),
+                          phone: _user?.phoneNumber,
+                        ),
+                      const SizedBox(height: 14),
+                      _UnderlinedField(
+                        label: 'First Name*',
+                        controller: _firstName,
+                        readOnly: !_editing,
+                        textCapitalization: TextCapitalization.words,
+                        autofillHints: const [AutofillHints.givenName],
+                        validator: (v) => (v ?? '').trim().isEmpty
+                            ? 'Please enter your first name'
+                            : null,
+                      ),
+                      const SizedBox(height: 14),
+                      _UnderlinedField(
+                        label: 'Last Name*',
+                        controller: _lastName,
+                        readOnly: !_editing,
+                        textCapitalization: TextCapitalization.words,
+                        autofillHints: const [AutofillHints.familyName],
+                        validator: (v) => (v ?? '').trim().isEmpty
+                            ? 'Please enter your last name'
+                            : null,
+                      ),
+                      const SizedBox(height: 14),
+                      _UnderlinedField(
+                        label: 'E-mail*',
+                        controller: _email,
+                        readOnly: !_editing,
+                        keyboardType: TextInputType.emailAddress,
+                        autofillHints: const [AutofillHints.email],
+                        textInputAction: TextInputAction.next,
+                        validator: (v) {
+                          final value = (v ?? '').trim();
+                          if (value.isEmpty) return 'Please enter your email';
+                          final ok = RegExp(
+                            r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
+                          ).hasMatch(value);
+                          return ok ? null : 'Please enter a valid email';
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      _UnderlinedField(
+                        label: 'Mobile Number',
+                        controller: _phone,
+                        readOnly: true,
+                        validator: (_) => null,
+                      ),
+                      const SizedBox(height: 14),
+                      _UnderlinedField(
+                        label: 'Address',
+                        controller: _address,
+                        readOnly: !_editing,
+                        textCapitalization: TextCapitalization.words,
+                        keyboardType: TextInputType.streetAddress,
+                        autofillHints: const [AutofillHints.fullStreetAddress],
+                        textInputAction: TextInputAction.done,
+                        validator: (_) => null,
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Take Personalization to the next level by adding more '
+                        'details to your profile',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF555555),
                         ),
                       ),
-                    )
-                  else
-                    _NameHeader(
-                      name: '${_firstName.text} ${_lastName.text}'.trim(),
-                      phone: _user?.phoneNumber,
-                    ),
-                  const SizedBox(height: 14),
-                  _UnderlinedField(
-                    label: 'First Name*',
-                    controller: _firstName,
-                    readOnly: !_editing,
-                    textCapitalization: TextCapitalization.words,
-                    autofillHints: const [AutofillHints.givenName],
-                    validator: (v) => (v ?? '').trim().isEmpty
-                        ? 'Please enter your first name'
-                        : null,
-                  ),
-                  const SizedBox(height: 14),
-                  _UnderlinedField(
-                    label: 'Last Name*',
-                    controller: _lastName,
-                    readOnly: !_editing,
-                    textCapitalization: TextCapitalization.words,
-                    autofillHints: const [AutofillHints.familyName],
-                    validator: (v) => (v ?? '').trim().isEmpty
-                        ? 'Please enter your last name'
-                        : null,
-                  ),
-                  const SizedBox(height: 14),
-                  _UnderlinedField(
-                    label: 'E-mail*',
-                    controller: _email,
-                    readOnly: !_editing,
-                    keyboardType: TextInputType.emailAddress,
-                    autofillHints: const [AutofillHints.email],
-                    textInputAction: TextInputAction.next,
-                    validator: (v) {
-                      final value = (v ?? '').trim();
-                      if (value.isEmpty) return 'Please enter your email';
-                      final ok = RegExp(
-                        r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
-                      ).hasMatch(value);
-                      return ok ? null : 'Please enter a valid email';
-                    },
-                  ),
-                  const SizedBox(height: 14),
-                  _UnderlinedField(
-                    label: 'Mobile Number',
-                    controller: _phone,
-                    readOnly: true,
-                    validator: (_) => null,
-                  ),
-                  const SizedBox(height: 14),
-                  _UnderlinedField(
-                    label: 'Address',
-                    controller: _address,
-                    readOnly: !_editing,
-                    textCapitalization: TextCapitalization.words,
-                    keyboardType: TextInputType.streetAddress,
-                    autofillHints: const [AutofillHints.fullStreetAddress],
-                    textInputAction: TextInputAction.done,
-                    validator: (_) => null,
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Take Personalization to the next level by adding more '
-                    'details to your profile',
-                    style: TextStyle(fontSize: 13, color: Color(0xFF555555)),
-                  ),
-                  const SizedBox(height: 16),
-                  _OptionDropdown(
-                    hint: 'Select Your Mother Tongue',
-                    value: _motherTongue,
-                    options: ProfileSetupPage.motherTongues,
-                    enabled: _editing,
-                    onChanged: (v) => setState(() => _motherTongue = v),
-                  ),
-                  const SizedBox(height: 10),
-                  _OptionDropdown(
-                    hint: 'Select Your Occupation',
-                    value: _occupation,
-                    options: ProfileSetupPage.occupations,
-                    enabled: _editing,
-                    onChanged: (v) => setState(() => _occupation = v),
-                  ),
-                  const SizedBox(height: 24),
-                  Center(
-                    child: _editing
-                        ? AuthPrimaryButton(
-                            label: widget.viewMode ? 'Update' : 'Submit',
-                            loading: _saving,
-                            onPressed: _submit,
-                          )
-                        : AuthPrimaryButton(
-                            label: 'Edit',
-                            onPressed: () => setState(() => _editing = true),
+                      const SizedBox(height: 16),
+                      _OptionDropdown(
+                        hint: 'Select Your Mother Tongue',
+                        value: _motherTongue,
+                        options: ProfileSetupPage.motherTongues,
+                        enabled: _editing,
+                        onChanged: (v) => setState(() => _motherTongue = v),
+                      ),
+                      const SizedBox(height: 10),
+                      _OptionDropdown(
+                        hint: 'Select Your Occupation',
+                        value: _occupation,
+                        options: ProfileSetupPage.occupations,
+                        enabled: _editing,
+                        onChanged: (v) => setState(() => _occupation = v),
+                      ),
+                      const SizedBox(height: 24),
+                      Center(
+                        child: _editing
+                            ? AuthPrimaryButton(
+                                label: widget.viewMode ? 'Update' : 'Submit',
+                                loading: _saving,
+                                onPressed: _submit,
+                              )
+                            : AuthPrimaryButton(
+                                label: 'Edit',
+                                onPressed: () =>
+                                    setState(() => _editing = true),
+                              ),
+                      ),
+                      if (widget.viewMode && !_editing) ...[
+                        const SizedBox(height: 16),
+                        TextButton(
+                          onPressed: _deletingAccount ? null : _deleteAccount,
+                          child: Text(
+                            _deletingAccount
+                                ? 'Deleting account…'
+                                : 'Delete account',
+                            style: const TextStyle(
+                              color: Color(0xFF777777),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
+          if (_deleteProcessing)
+            Positioned.fill(
+              child: AbsorbPointer(
+                child: ColoredBox(
+                  color: const Color(0x66000000),
+                  child: Center(
+                    child: Material(
+                      color: TColors.pureWhite,
+                      borderRadius: BorderRadius.circular(16),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 20,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const CircularProgressIndicator(
+                              color: TColors.vividRed,
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Verifying phone and deleting account…',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DeleteAccountVerificationSheet extends StatefulWidget {
+  final String registeredPhone;
+  final _DeleteCodeSender sendCode;
+  final String Function(FirebaseAuthException) authErrorMessage;
+
+  const _DeleteAccountVerificationSheet({
+    required this.registeredPhone,
+    required this.sendCode,
+    required this.authErrorMessage,
+  });
+
+  @override
+  State<_DeleteAccountVerificationSheet> createState() =>
+      _DeleteAccountVerificationSheetState();
+}
+
+class _DeleteAccountVerificationSheetState
+    extends State<_DeleteAccountVerificationSheet> {
+  final _phoneController = TextEditingController();
+  final _codeController = TextEditingController();
+  var _otpStep = false;
+  var _sendingCode = false;
+  String? _verificationId;
+  String? _errorMessage;
+
+  String _normalize(String value) {
+    return _normalizeIndianPhone(value);
+  }
+
+  Future<void> _requestCode() async {
+    final enteredPhone = _normalize(_phoneController.text.trim());
+    if (enteredPhone.length != 10 ||
+        enteredPhone != _normalize(widget.registeredPhone)) {
+      setState(() {
+        _errorMessage = 'Enter the mobile number registered to this account.';
+      });
+      return;
+    }
+
+    setState(() {
+      _sendingCode = true;
+      _errorMessage = null;
+    });
+    try {
+      final challenge = await widget.sendCode('+91$enteredPhone');
+      if (!mounted) return;
+      if (challenge.credential case final credential?) {
+        Navigator.pop(context, credential);
+        return;
+      }
+      setState(() {
+        _verificationId = challenge.verificationId;
+        _otpStep = true;
+        _sendingCode = false;
+      });
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _sendingCode = false;
+        _errorMessage = widget.authErrorMessage(error);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _sendingCode = false;
+        _errorMessage = 'Could not send the code. Please try again.';
+      });
+    }
+  }
+
+  void _submitCode() {
+    final code = _codeController.text.trim();
+    if (code.length != 6 || _verificationId == null) {
+      setState(() => _errorMessage = 'Enter the 6-digit SMS code.');
+      return;
+    }
+    Navigator.pop(
+      context,
+      PhoneAuthProvider.credential(
+        verificationId: _verificationId!,
+        smsCode: code,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _phoneController.dispose();
+    _codeController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return SingleChildScrollView(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(24, 12, 24, 24 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+            ),
+            Text(
+              _otpStep
+                  ? 'Verify your phone number'
+                  : 'Are you sure you want to delete your account?',
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: TColors.pureBlack,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _otpStep
+                  ? 'Enter the OTP sent to +91 ${_normalize(widget.registeredPhone)}.'
+                  : 'Your account and profile data will be permanently deleted. '
+                        'Enter your registered mobile number to proceed.',
+              style: const TextStyle(
+                fontSize: 15,
+                height: 1.45,
+                color: Color(0xFF777777),
+              ),
+            ),
+            const SizedBox(height: 20),
+            if (_otpStep)
+              TextField(
+                controller: _codeController,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Enter OTP',
+                  border: UnderlineInputBorder(),
+                ),
+              )
+            else
+              TextField(
+                controller: _phoneController,
+                autofocus: true,
+                keyboardType: TextInputType.phone,
+                maxLength: 10,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  prefixText: '+91  ',
+                  labelText: 'Registered mobile number',
+                  border: UnderlineInputBorder(),
+                ),
+              ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorMessage!,
+                style: const TextStyle(color: TColors.vividRed),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _sendingCode
+                  ? null
+                  : _otpStep
+                  ? _submitCode
+                  : _requestCode,
+              style: FilledButton.styleFrom(
+                backgroundColor: TColors.vividRed,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              child: _sendingCode
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: TColors.pureWhite,
+                      ),
+                    )
+                  : Text(_otpStep ? 'Verify and delete' : 'Continue'),
+            ),
+          ],
         ),
       ),
     );
