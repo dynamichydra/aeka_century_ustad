@@ -1,7 +1,7 @@
 import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/cubit/auth/auth_cubit.dart';
 import 'package:century_ai/cubit/auth/auth_state.dart';
-import 'package:century_ai/features/auth/data/auth_storage.dart';
+import 'package:century_ai/features/auth/presentation/pages/login_support_page.dart';
 import 'package:century_ai/features/auth/presentation/widgets/auth_widgets.dart';
 import 'package:century_ai/router/app_routes.dart';
 import 'package:century_ai/utils/popups/loaders.dart';
@@ -59,12 +59,7 @@ class _LoginPageState extends State<LoginPage> {
     await cubit.requestOtp(phone);
     if (!mounted) return;
     final state = cubit.state;
-    if (state.status == AuthStatus.authenticated && state.session != null) {
-      // Android verified the number instantly, without an SMS code.
-      await AuthStorage.saveSession(state.session!);
-      final next = await AuthStorage.routeAfterSignIn();
-      if (mounted) context.go(next);
-    } else if (state.status == AuthStatus.otpSent) {
+    if (state.status == AuthStatus.otpSent) {
       context.push(AppRoutes.otp, extra: phone);
     } else if (state.status == AuthStatus.error) {
       TLoaders.errorSnackBar(
@@ -91,36 +86,30 @@ class _LoginPageState extends State<LoginPage> {
       (c) => c.state.status == AuthStatus.loading,
     );
 
-    return Scaffold(
-      body: AuthFormLayout(
-        loginLayout: true,
-        form: _PhoneField(
-          controller: _phoneController,
-          onSubmitted: (_) => _requestOtp(),
-        ),
-        button: AuthPrimaryButton(
-          label: 'Get OTP',
-          loading: loading,
-          onPressed: _acceptedTerms ? _requestOtp : null,
-        ),
-        beforeButton: _TermsAcceptance(
-          accepted: _acceptedTerms,
-          onChanged: (accepted) => setState(() => _acceptedTerms = accepted),
-          onOpenTerms: _openTerms,
-        ),
-        belowButton: Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          children: [
-            TextButton(
-              onPressed: () => context.push(AppRoutes.loginLimitPreview),
-              child: const Text('Login limit reached'),
-            ),
-            TextButton(
-              onPressed: () => context.push(AppRoutes.noAccountPreview),
-              child: const Text('No account found'),
-            ),
-          ],
+    return BlocListener<AuthCubit, AuthState>(
+      listenWhen: (prev, curr) =>
+          curr.status == AuthStatus.blocked && prev.status != curr.status,
+      listener: (context, state) {
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        context.push(LoginSupportPage.routeFor(state.blockReason));
+      },
+      child: Scaffold(
+        body: AuthFormLayout(
+          loginLayout: true,
+          form: _PhoneField(
+            controller: _phoneController,
+            onSubmitted: (_) => _requestOtp(),
+          ),
+          button: AuthPrimaryButton(
+            label: 'Get OTP',
+            loading: loading,
+            onPressed: _acceptedTerms ? _requestOtp : null,
+          ),
+          beforeButton: _TermsAcceptance(
+            accepted: _acceptedTerms,
+            onChanged: (accepted) => setState(() => _acceptedTerms = accepted),
+            onOpenTerms: _openTerms,
+          ),
         ),
       ),
     );
@@ -140,8 +129,8 @@ class _TermsAcceptance extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Checkbox(
           value: accepted,

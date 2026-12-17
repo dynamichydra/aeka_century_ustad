@@ -4,7 +4,7 @@ import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/cubit/auth/auth_cubit.dart';
 import 'package:century_ai/cubit/auth/auth_state.dart';
 import 'package:century_ai/data/repositories/auth_repository.dart';
-import 'package:century_ai/features/auth/data/auth_storage.dart';
+import 'package:century_ai/features/auth/presentation/pages/login_support_page.dart';
 import 'package:century_ai/features/auth/presentation/widgets/auth_widgets.dart';
 import 'package:century_ai/router/app_routes.dart';
 import 'package:century_ai/utils/popups/loaders.dart';
@@ -26,7 +26,6 @@ class OtpPage extends StatefulWidget {
 class _OtpPageState extends State<OtpPage> {
   // Firebase sends 6-digit codes.
   static const _otpLength = 6;
-  bool _signedIn = false;
 
   final _otpController = TextEditingController();
   final _otpFocus = FocusNode();
@@ -44,13 +43,7 @@ class _OtpPageState extends State<OtpPage> {
     // Focus straight away so iOS shows the "From Messages" code suggestion.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final state = context.read<AuthCubit>().state;
-      // Firebase may finish while the OTP route is being mounted.
-      if (state.status == AuthStatus.authenticated) {
-        _onAuthenticated(state);
-      } else {
-        _otpFocus.requestFocus();
-      }
+      _otpFocus.requestFocus();
     });
   }
 
@@ -72,12 +65,6 @@ class _OtpPageState extends State<OtpPage> {
     if (cubit.state.status == AuthStatus.otpSent) {
       _otpFocus.requestFocus();
       TLoaders.customToast(context: context, message: 'OTP sent again');
-    } else if (cubit.state.status == AuthStatus.error) {
-      TLoaders.errorSnackBar(
-        context: context,
-        title: 'Could not send OTP',
-        message: cubit.state.errorMessage ?? '',
-      );
     }
   }
 
@@ -95,23 +82,6 @@ class _OtpPageState extends State<OtpPage> {
 
     final cubit = context.read<AuthCubit>();
     await cubit.verifyOtp(phone: widget.phone, otp: otp);
-    if (!mounted) return;
-    if (cubit.state.status == AuthStatus.error) {
-      TLoaders.errorSnackBar(
-        context: context,
-        title: 'Verification failed',
-        message: cubit.state.errorMessage ?? '',
-      );
-    }
-  }
-
-  /// Handles both a typed code and Android's automatic SMS verification.
-  Future<void> _onAuthenticated(AuthState state) async {
-    if (_signedIn || state.session == null) return;
-    _signedIn = true;
-    await AuthStorage.saveSession(state.session!);
-    final next = await AuthStorage.routeAfterSignIn();
-    if (mounted) context.go(next);
   }
 
   @override
@@ -130,8 +100,20 @@ class _OtpPageState extends State<OtpPage> {
 
     return BlocListener<AuthCubit, AuthState>(
       listenWhen: (prev, curr) =>
-          curr.status == AuthStatus.authenticated && prev.status != curr.status,
-      listener: (context, state) => _onAuthenticated(state),
+          (curr.status == AuthStatus.error ||
+              curr.status == AuthStatus.blocked) &&
+          prev.status != curr.status,
+      listener: (context, state) {
+        if (state.status == AuthStatus.blocked) {
+          context.go(LoginSupportPage.routeFor(state.blockReason));
+          return;
+        }
+        TLoaders.errorSnackBar(
+          context: context,
+          title: 'Verification failed',
+          message: state.errorMessage ?? '',
+        );
+      },
       child: Scaffold(
         body: AuthFormLayout(
           form: Column(

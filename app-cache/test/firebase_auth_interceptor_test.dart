@@ -50,6 +50,7 @@ void main() {
 
   test('signed-out browsing works and private calls are blocked', () async {
     await dio.get<void>('/browse/featured');
+    await expectLater(dio.get<void>('/profile'), throwsA(isA<DioException>()));
     await expectLater(dio.get<void>('/me/edits'), throwsA(isA<DioException>()));
     await expectLater(
       dio.post<void>('/upload/init'),

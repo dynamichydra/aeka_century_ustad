@@ -31,7 +31,7 @@ var APP_SyncInterface = function (executor, express) {
 APP_SyncInterface.prototype.start = function () {
   let _ = this;
 
-  const checkAuthToken = (req, res, next) => {
+  const checkAuthToken = async (req, res, next) => {
     let obj = req.body;
     if (req.method === 'OPTIONS') {
       res.status(405).send({ SUCCESS: false, MESSAGE: 'Method Not Allowed' });
@@ -49,8 +49,10 @@ APP_SyncInterface.prototype.start = function () {
       return res.status(401).json({ SUCCESS: false, MESSAGE: 'Access token missing' });
     }
 
+    const bearer = token.replace('Bearer ', '');
+
     _.executor.executeTask(null, 'auth', null, {
-      token: token.replace('Bearer ', ''),
+      token: bearer,
       grant_type: 'validateToken'
     }).then(function (validation) {
       if (validation.SUCCESS) {

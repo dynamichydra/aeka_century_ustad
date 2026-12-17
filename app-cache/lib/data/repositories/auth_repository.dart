@@ -1,12 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:century_ai/core/network/api_client.dart';
 import 'package:century_ai/data/models/auth_session.dart';
 import 'package:century_ai/utils/exceptions/firebase_auth_exceptions.dart';
-import 'package:century_ai/utils/logging/auth_logger.dart';
+import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 
-/// A sign-in error with a message that can be shown to the user.
+enum AuthBlockReason { noAccountFound, loginLimitReached, accountDeactivated }
+
 class AuthFailure implements Exception {
   final String message;
 
@@ -16,237 +18,231 @@ class AuthFailure implements Exception {
   String toString() => message;
 }
 
-/// Phone-number OTP sign-in backed by Firebase Authentication.
+class AuthBlockException extends AuthFailure {
+  final AuthBlockReason reason;
+
+  const AuthBlockException(this.reason, super.message);
+}
+
 class AuthRepository {
+  AuthRepository({FirebaseAuth? firebaseAuth, ApiClient? client})
+    : _firebaseAuth = firebaseAuth ?? FirebaseAuth.instance,
+      _client = client ?? ApiClient.shared;
+
   final FirebaseAuth _firebaseAuth;
+  final ApiClient _client;
+  final _autoSignIns = StreamController<AuthSession>.broadcast();
+  final _autoCodes = StreamController<String>.broadcast();
 
   String? _verificationId;
   int? _resendToken;
-
-  /// Fires when Android auto-reads the SMS and signs in without the user
-  /// typing the code.
-  final _autoSignIns = StreamController<AuthSession>.broadcast();
-
-  /// The SMS code Android read on its own, so the OTP boxes can show it.
-  final _autoCodes = StreamController<String>.broadcast();
-
-  AuthRepository({FirebaseAuth? firebaseAuth})
-    : _firebaseAuth = firebaseAuth ?? FirebaseAuth.instance;
+  String? _requestedPhone;
+  int _challenge = 0;
+  Future<AuthSession>? _signingIn;
 
   Stream<AuthSession> get autoSignIns => _autoSignIns.stream;
-
   Stream<String> get autoCodes => _autoCodes.stream;
 
-  bool get isSignedIn => _firebaseAuth.currentUser != null;
+  static String _toE164(String phone) =>
+      phone.startsWith('+') ? phone : '+91$phone';
 
-  /// Sends an OTP to [phone] (10-digit Indian number, without +91).
-  /// Completes once the SMS has been sent.
-  Future<void> requestOtp(String phone) {
-    final completer = Completer<void>();
-    final phoneNumber = '+91$phone';
-    AuthLog.start();
-    AuthLog.event('verifyPhoneNumber → request', {
-      'phoneNumber': phoneNumber,
-      'forceResendingToken': _resendToken,
-    });
+  static AuthBlockException? _parseBlockBody(dynamic body) {
+    if (body is! Map) return null;
+    final code = body['code']?.toString() ?? body['reason']?.toString();
+    final detail = body['detail']?.toString().trim();
+    return switch (code) {
+      'NO_ACCOUNT_FOUND' => AuthBlockException(
+        AuthBlockReason.noAccountFound,
+        (detail != null && detail.isNotEmpty)
+            ? detail
+            : 'No account found for this phone number. Please contact support.',
+      ),
+      'LOGIN_LIMIT_REACHED' => AuthBlockException(
+        AuthBlockReason.loginLimitReached,
+        (detail != null && detail.isNotEmpty)
+            ? detail
+            : 'Maximum user login limit reached. Please contact support.',
+      ),
+      'ACCOUNT_DEACTIVATED' => AuthBlockException(
+        AuthBlockReason.accountDeactivated,
+        (detail != null && detail.isNotEmpty)
+            ? detail
+            : 'This account has been deactivated. Please contact support.',
+      ),
+      _ => null,
+    };
+  }
 
-    _firebaseAuth
-        .verifyPhoneNumber(
-          phoneNumber: phoneNumber,
-          timeout: const Duration(seconds: 60),
-          forceResendingToken: _resendToken,
-          verificationCompleted: (credential) async {
-            _logCredential('verificationCompleted (auto)', credential);
-            final code = credential.smsCode;
-            if (code != null) _autoCodes.add(code);
-            try {
-              final session = await _signIn(credential, phone);
-              _autoSignIns.add(session);
-            } catch (_) {
-              // The user can still type the code manually.
-            }
-            if (!completer.isCompleted) completer.complete();
-          },
-          verificationFailed: (e) {
-            _logFailure('verificationFailed', e);
-            AuthLog.flush('failed: verificationFailed');
-            if (!completer.isCompleted) {
-              // Blocked by the project's SMS region policy, not a sign-in issue.
-              final regionBlocked =
-                  e.code == 'operation-not-allowed' &&
-                  (e.message ?? '').toLowerCase().contains('region');
-              completer.completeError(
-                AuthFailure(
-                  regionBlocked
-                      ? 'OTP via SMS is not enabled for this country yet.'
-                      : TFirebaseAuthException(e.code).message,
-                ),
-              );
-            }
-          },
-          codeSent: (verificationId, resendToken) {
-            AuthLog.event('codeSent', {
-              'phoneNumber': phoneNumber,
-              'verificationId': verificationId,
-              'forceResendingToken': resendToken,
-            });
-            _verificationId = verificationId;
-            _resendToken = resendToken;
-            if (!completer.isCompleted) completer.complete();
-          },
-          codeAutoRetrievalTimeout: (verificationId) {
-            AuthLog.event('codeAutoRetrievalTimeout', {
-              'verificationId': verificationId,
-            });
-            _verificationId = verificationId;
-          },
-        )
-        .catchError((Object e, StackTrace st) {
-          AuthLog.event('verifyPhoneNumber threw', {
-            'type': e.runtimeType,
-            'error': e,
-            'stackTrace': st,
-          });
-          AuthLog.flush('failed: verifyPhoneNumber threw');
-          if (!completer.isCompleted) {
-            completer.completeError(
+  static String? _readDetail(DioException error) {
+    final body = error.response?.data;
+    if (body is Map && body['detail'] is String) {
+      final detail = (body['detail'] as String).trim();
+      if (detail.isNotEmpty) return detail;
+    }
+    return null;
+  }
+
+  Future<void> _ensureEligible(String e164Phone) async {
+    try {
+      final result = await _client.checkLoginEligibility(e164Phone);
+      if (result['allowed'] == true) return;
+      final blocked = _parseBlockBody(result);
+      if (blocked != null) throw blocked;
+      throw const AuthFailure(
+        'Could not check login availability. Please try again.',
+      );
+    } on AuthFailure {
+      rethrow;
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 403) {
+        final blocked = _parseBlockBody(error.response?.data);
+        if (blocked != null) throw blocked;
+      }
+      throw AuthFailure(switch (error.response?.statusCode) {
+        422 => 'Enter a valid phone number with a country code.',
+        429 =>
+          _readDetail(error) ??
+              'Too many authentication attempts. Please try again shortly.',
+        _ => 'Could not verify login eligibility. Please try again.',
+      });
+    }
+  }
+
+  Future<void> requestOtp(String phone) async {
+    final number = _toE164(phone.trim());
+    if (!RegExp(r'^\+[1-9]\d{6,14}$').hasMatch(number)) {
+      throw const AuthFailure(
+        'Enter a valid phone number with a country code.',
+      );
+    }
+    if (_signingIn != null) return;
+
+    await _ensureEligible(number);
+
+    final challenge = ++_challenge;
+    final sent = Completer<void>();
+    if (_requestedPhone != number) _resendToken = null;
+    _requestedPhone = number;
+    _verificationId = null;
+
+    unawaited(
+      _firebaseAuth
+          .verifyPhoneNumber(
+            phoneNumber: number,
+            timeout: const Duration(seconds: 60),
+            forceResendingToken: _resendToken,
+            verificationCompleted: (credential) async {
+              if (challenge != _challenge || _client.user != null) return;
+              if (credential.smsCode case final code?) _autoCodes.add(code);
+              try {
+                _autoSignIns.add(await _signIn(credential));
+                if (!sent.isCompleted) sent.complete();
+              } catch (error) {
+                if (sent.isCompleted) {
+                  _autoSignIns.addError(error);
+                } else {
+                  sent.completeError(error);
+                }
+              }
+            },
+            verificationFailed: (error) {
+              if (!sent.isCompleted) {
+                sent.completeError(
+                  AuthFailure(TFirebaseAuthException(error.code).message),
+                );
+              }
+            },
+            codeSent: (id, resendToken) {
+              if (challenge == _challenge) {
+                _verificationId = id;
+                _resendToken = resendToken;
+              }
+              if (!sent.isCompleted) sent.complete();
+            },
+            codeAutoRetrievalTimeout: (id) {
+              if (challenge == _challenge) _verificationId = id;
+            },
+          )
+          .catchError((Object error) {
+            if (sent.isCompleted) return;
+            sent.completeError(
               AuthFailure(
-                e is FirebaseAuthException
-                    ? TFirebaseAuthException(e.code).message
+                error is FirebaseAuthException
+                    ? TFirebaseAuthException(error.code).message
                     : 'Could not send OTP. Please try again.',
               ),
             );
-          }
-        });
-
-    return completer.future;
+          }),
+    );
+    await sent.future;
   }
 
-  Future<AuthSession> verifyOtp({
-    required String phone,
-    required String otp,
-  }) async {
-    final verificationId = _verificationId;
-    if (verificationId == null) {
+  Future<AuthSession> verifyOtp({required String phone, required String otp}) {
+    final id = _verificationId;
+    if (_signingIn case final inFlight?) return inFlight;
+    if (id == null || _requestedPhone != _toE164(phone.trim())) {
       throw const AuthFailure('Please request a new OTP.');
     }
-    final credential = PhoneAuthProvider.credential(
-      verificationId: verificationId,
-      smsCode: otp.trim(),
+    return _signIn(
+      PhoneAuthProvider.credential(verificationId: id, smsCode: otp.trim()),
     );
-    _logCredential('verifyOtp → credential (typed code)', credential);
-    return _signIn(credential, phone);
   }
 
-  Future<void> logout() => _firebaseAuth.signOut();
+  void cancelOtp() {
+    _challenge++;
+    _verificationId = null;
+    _resendToken = null;
+    _requestedPhone = null;
+  }
 
-  Future<AuthSession> _signIn(
-    PhoneAuthCredential credential,
-    String phone,
-  ) async {
+  Future<void> logout() {
+    cancelOtp();
+    return _client.logout();
+  }
+
+  Future<AuthSession> _signIn(PhoneAuthCredential credential) => _signingIn ??=
+      _exchange(credential).whenComplete(() => _signingIn = null);
+
+  Future<AuthSession> _exchange(PhoneAuthCredential credential) async {
     try {
       final result = await _firebaseAuth.signInWithCredential(credential);
-      final user = result.user!;
-      _verificationId = null;
-      final idToken = await user.getIdToken() ?? '';
-      if (kDebugMode) await _logSignIn(result, idToken);
-      return AuthSession(
-        token: idToken,
-        refreshToken: user.refreshToken ?? '',
-        userId: 1,
-        uid: user.uid,
-        phone: phone,
-      );
-    } on FirebaseAuthException catch (e) {
-      _logFailure('signInWithCredential failed', e);
-      AuthLog.flush('failed: signInWithCredential');
-      throw AuthFailure(TFirebaseAuthException(e.code).message);
-    }
-  }
-
-  // --- Debug logging (no-ops in release builds; see AuthLog) ---
-
-  void _logCredential(String title, PhoneAuthCredential c) {
-    AuthLog.event(title, {
-      'providerId': c.providerId,
-      'signInMethod': c.signInMethod,
-      'verificationId': c.verificationId,
-      'hasSmsCode': c.smsCode != null,
-      'token': c.token,
-      'accessToken': c.accessToken,
-    });
-  }
-
-  void _logFailure(String title, FirebaseAuthException e) {
-    AuthLog.event(title, {
-      'code': e.code,
-      'message': e.message,
-      'plugin': e.plugin,
-      'phoneNumber': e.phoneNumber,
-      'tenantId': e.tenantId,
-      'credential': e.credential,
-      'exception': e,
-      'stackTrace': e.stackTrace,
-    });
-  }
-
-  Future<void> _logSignIn(UserCredential result, String idToken) async {
-    final user = result.user!;
-    AuthLog.event('signInWithCredential → user', {
-      'uid': user.uid,
-      'phoneNumber': user.phoneNumber,
-      'displayName': user.displayName,
-      'email': user.email,
-      'isAnonymous': user.isAnonymous,
-      'emailVerified': user.emailVerified,
-      'tenantId': user.tenantId,
-      'creationTime': user.metadata.creationTime,
-      'lastSignInTime': user.metadata.lastSignInTime,
-      'refreshToken': user.refreshToken,
-      'providerData': user.providerData
-          .map(
-            (p) => {
-              'providerId': p.providerId,
-              'uid': p.uid,
-              'phoneNumber': p.phoneNumber,
-              'email': p.email,
-              'displayName': p.displayName,
-            },
-          )
-          .toList(),
-    });
-
-    final info = result.additionalUserInfo;
-    AuthLog.event('signInWithCredential → additionalUserInfo', {
-      'isNewUser': info?.isNewUser,
-      'providerId': info?.providerId,
-      'username': info?.username,
-      'profile': info?.profile,
-    });
-
-    final cred = result.credential;
-    AuthLog.event('signInWithCredential → credential', {
-      'providerId': cred?.providerId,
-      'signInMethod': cred?.signInMethod,
-      'token': cred?.token,
-      'accessToken': cred?.accessToken,
-    });
-
-    AuthLog.event('ID token (getIdToken)', {'idToken': idToken});
-
-    try {
-      final t = await user.getIdTokenResult();
-      AuthLog.event('ID token claims (getIdTokenResult)', {
-        'authTime': t.authTime,
-        'issuedAtTime': t.issuedAtTime,
-        'expirationTime': t.expirationTime,
-        'signInProvider': t.signInProvider,
-        'signInSecondFactor': t.signInSecondFactor,
-        'claims': t.claims,
+      final account = result.user;
+      if (account != null && _client.useFirebaseSession) {
+        final user = await _client.startFirebaseSession(account);
+        cancelOtp();
+        return AuthSession(user: user);
+      }
+      final token = await account?.getIdToken(true);
+      if (token == null || token.isEmpty) {
+        throw const AuthFailure(
+          'Could not verify your phone. Please request a new OTP.',
+        );
+      }
+      final user = await _client.login(token, Platform.operatingSystem);
+      cancelOtp();
+      return AuthSession(user: user);
+    } on FirebaseAuthException catch (error) {
+      throw AuthFailure(TFirebaseAuthException(error.code).message);
+    } on DioException catch (error) {
+      try {
+        await _firebaseAuth.signOut();
+      } catch (_) {
+        // Ignore cleanup failures so the backend error is preserved.
+      }
+      if (error.response?.statusCode == 403) {
+        final blocked = _parseBlockBody(error.response?.data);
+        if (blocked != null) throw blocked;
+      }
+      throw AuthFailure(switch (error.response?.statusCode) {
+        401 => 'Phone verification expired. Please request a new OTP.',
+        422 =>
+          _readDetail(error) ??
+              'The verified phone number is invalid. Check the number and try again.',
+        429 =>
+          _readDetail(error) ??
+              'Too many sign-in attempts. Wait a minute and try again.',
+        _ => 'Could not sign in to Century Decor Studio. Please try again.',
       });
-    } catch (e) {
-      AuthLog.event('getIdTokenResult failed', {'error': e});
     }
-    AuthLog.flush('signed in');
   }
 }

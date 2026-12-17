@@ -1,8 +1,7 @@
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:century_ai/db/repositories/local_user_profile_repository.dart';
-import 'package:century_ai/features/auth/data/auth_storage.dart';
+import 'package:century_ai/core/network/api_client.dart';
 import 'package:century_ai/features/auth/presentation/pages/login_page.dart';
 import 'package:century_ai/features/auth/presentation/pages/login_support_page.dart';
 import 'package:century_ai/features/auth/presentation/pages/otp_page.dart';
@@ -19,18 +18,38 @@ import 'package:century_ai/cubit/image_edit/image_edit_cubit.dart';
 import 'package:century_ai/cubit/products/products_cubit.dart';
 import 'package:century_ai/data/repositories/product_repository.dart';
 
+String? sessionRedirect(ApiClient client, String path) {
+  if (client.restoring) {
+    return path == AppRoutes.startup ? null : AppRoutes.startup;
+  }
+
+  final authPage =
+      path == AppRoutes.login ||
+      path == AppRoutes.otp ||
+      path == AppRoutes.loginLimitPreview ||
+      path == AppRoutes.noAccountPreview ||
+      path == AppRoutes.accountDeactivated;
+  final user = client.user;
+  if (user == null) return authPage ? null : AppRoutes.login;
+  if (user['isProfileComplete'] != true) {
+    return path == AppRoutes.profileSetup ? null : AppRoutes.profileSetup;
+  }
+  if (authPage || path == AppRoutes.startup || path == AppRoutes.profileSetup) {
+    return AppRoutes.home;
+  }
+  return null;
+}
+
 final GoRouter router = GoRouter(
-  // Signed-in users go straight home. Other users start at login.
-  // Firebase restores the signed-in user during Firebase.initializeApp in
-  // main(), before the router is first read.
-  // Signed-in users without a complete profile go to profile setup first;
-  // main() loads that flag before the router is read.
-  initialLocation: !AuthStorage.isLoggedIn
-      ? AppRoutes.login
-      : LocalUserProfileRepository.currentUserComplete
-      ? AppRoutes.home
-      : AppRoutes.profileSetup,
+  initialLocation: AppRoutes.startup,
+  refreshListenable: ApiClient.shared,
+  redirect: (_, state) => sessionRedirect(ApiClient.shared, state.uri.path),
   routes: [
+    GoRoute(
+      path: AppRoutes.startup,
+      builder: (_, _) =>
+          const Scaffold(body: Center(child: CircularProgressIndicator())),
+    ),
     GoRoute(
       path: AppRoutes.camera,
       name: "camera",
@@ -65,7 +84,8 @@ final GoRouter router = GoRouter(
         GoRoute(
           path: AppRoutes.heart,
           name: "heart",
-          builder: (context, state) => const HomeScreen(showFavoritesOnOpen: true),
+          builder: (context, state) =>
+              const HomeScreen(showFavoritesOnOpen: true),
         ),
         GoRoute(
           path: AppRoutes.tips,
@@ -87,6 +107,10 @@ final GoRouter router = GoRouter(
     GoRoute(
       path: AppRoutes.noAccountPreview,
       builder: (context, state) => const LoginSupportPage.noAccount(),
+    ),
+    GoRoute(
+      path: AppRoutes.accountDeactivated,
+      builder: (context, state) => const LoginSupportPage.accountDeactivated(),
     ),
     GoRoute(
       path: AppRoutes.otp,

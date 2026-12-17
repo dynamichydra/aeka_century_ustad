@@ -1,8 +1,12 @@
 /* -- LIST OF Constants used in APIs -- */
 
 class TApiConstants {
-  static const String baseUrl =
-      'https://decor-studio-api.centuryply.com';
+  static const productionUrl = 'https://decor-studio-api.centuryply.com';
+
+  static const String baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: productionUrl,
+  );
 
   // Furniture endpoints
   static const String featuredBrowse = '/browse/featured';
@@ -17,8 +21,7 @@ class TApiConstants {
   static const String searchText = '/search/text';
   static const String trendingProducts = '/product/trending';
 
-  static const String tryOnV4 =
-      'https://decor-studio-api.centuryply.com/tryon/generate';
+  static const String tryOnV4 = '/tryon/generate';
 
   static const String favorites = '/me/favourites';
 

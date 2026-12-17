@@ -15,6 +15,20 @@ For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
 
+## API authentication
+
+Production profile reads and writes use the Ustaad API authenticated with the
+Firebase ID token. The API stores name, email, phone, address, mother tongue,
+and occupation in PostgreSQL, and the app mirrors the result to its device
+database. The runtime database lives at
+`getDatabasesPath()/app.db` (on the iOS simulator, the app data container's
+`Documents/app.db`). The bundled `assets/db/app.db` is the seed copied when the
+app first opens the database.
+
+For a separate deployment that implements `/auth/login`, `/auth/refresh`, and
+`/users/me`, set `--dart-define=API_BASE_URL=https://your-api-host` when running
+or building Flutter. That deployment uses its own access and refresh tokens.
+
 ## Release signing
 
 Android release APKs and bundles require the existing Play upload key for

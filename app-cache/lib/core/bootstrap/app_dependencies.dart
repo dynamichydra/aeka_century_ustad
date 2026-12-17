@@ -1,3 +1,4 @@
+import 'package:century_ai/core/network/api_client.dart';
 import 'package:century_ai/data/repositories/auth_repository.dart';
 import 'package:century_ai/data/repositories/product_repository.dart';
 import 'package:century_ai/data/repositories/tips_repository.dart';
@@ -27,7 +28,7 @@ class AppDependencies {
     return AppDependencies._(
       apiService: api,
       authRepository: AuthRepository(),
-      userProfileRepository: UserProfileRepository(api),
+      userProfileRepository: UserProfileRepository(ApiClient.shared),
       productRepository: ProductRepository(api),
       tipsRepository: TipsRepository(api),
       uploadRepository: UploadRepository(api),

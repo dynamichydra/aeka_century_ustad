@@ -1,8 +1,7 @@
-import '../api_client.dart';
+import '../design_navigator_client.dart';
 
 class LaminateService {
-
-  final ApiClient api = ApiClient();
+  final DesignNavigatorClient api = DesignNavigatorClient();
 
   /// Fetch By SKU
   Future<dynamic> fetchBySku({
@@ -10,17 +9,13 @@ class LaminateService {
     bool skusAllCode = false,
     String laminateType = "Laminates",
   }) async {
+    var res = await api.post("findBySKUId/search", {
+      "SKUId": skuId,
+      "SKUsALLCode": skusAllCode,
+      "LaminateType": laminateType,
+    });
 
-     var res = await api.post(
-      "findBySKUId/search",
-      {
-        "SKUId": skuId,
-        "SKUsALLCode": skusAllCode,
-        "LaminateType": laminateType,
-      },
-    );
-
-     return res;
+    return res;
   }
 
   /// Fetch By Hex Code
@@ -29,15 +24,11 @@ class LaminateService {
     String itemType = "Laminates",
     int limit = 5,
   }) async {
-
-    var res = await api.post(
-      "/find-nearest-laminates",
-      {
-        "hexcode": hexCodes.join(","),
-        "itemType": itemType,
-        "limit_results": limit,
-      },
-    );
+    var res = await api.post("/find-nearest-laminates", {
+      "hexcode": hexCodes.join(","),
+      "itemType": itemType,
+      "limit_results": limit,
+    });
 
     return res;
   }
@@ -50,7 +41,6 @@ class LaminateService {
     int? page,
     int? pageLimit,
   }) async {
-
     final Map<String, dynamic> body = {
       "category": category,
       "itemType": itemType,
@@ -69,10 +59,7 @@ class LaminateService {
       body["pageLimit"] = pageLimit;
     }
 
-    var res = await api.post(
-      "findByCategory/paginated",
-      body,
-    );
+    var res = await api.post("findByCategory/paginated", body);
 
     return res;
   }
@@ -83,9 +70,7 @@ class LaminateService {
     int? page,
     int? pageLimit,
   }) async {
-    final Map<String, dynamic> body = {
-      "date": date,
-    };
+    final Map<String, dynamic> body = {"date": date};
 
     if (page != null) {
       body["page"] = page;
@@ -94,10 +79,7 @@ class LaminateService {
       body["pageLimit"] = pageLimit;
     }
 
-    var res = await api.post(
-      "laminates/incremental",
-      body,
-    );
+    var res = await api.post("laminates/incremental", body);
 
     return res;
   }

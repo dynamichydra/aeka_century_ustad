@@ -1,9 +1,11 @@
 abstract final class AppRoutes {
   // Auth flow (login -> otp -> home)
+  static const startup = '/startup';
   static const login = '/login';
   static const otp = '/otp';
   static const loginLimitPreview = '/login/preview/limit';
   static const noAccountPreview = '/login/preview/no-account';
+  static const accountDeactivated = '/login/deactivated';
   static const profileSetup = '/profile_setup';
   static const profile = '/profile';
 

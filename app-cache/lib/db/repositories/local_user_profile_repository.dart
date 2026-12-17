@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:century_ai/core/network/api_client.dart';
 import 'package:century_ai/data/services/profile_cloud_sync.dart';
 import 'package:century_ai/db/db_core.dart';
 import 'package:century_ai/db/models/user_profile_data.dart';
@@ -31,10 +32,6 @@ class LocalUserProfileRepository {
     )
   ''';
 
-  /// Whether the current Firebase user has a complete profile. Loaded at
-  /// startup by [loadForCurrentUser] so the router can decide synchronously.
-  static bool currentUserComplete = false;
-
   /// The signed-in user's profile; widgets listen to this to show the latest
   /// name and photo (drawer, app bar, profile page).
   static final ValueNotifier<UserProfileData?> current = ValueNotifier(null);
@@ -43,6 +40,7 @@ class LocalUserProfileRepository {
   static String? _docsPath;
 
   static Future<void> initializeTable() async {
+    _docsPath ??= (await getApplicationDocumentsDirectory()).path;
     await DbCore.ensureTable(tableName, _createTableScript, const {
       'address': 'TEXT',
     });
@@ -66,39 +64,72 @@ class LocalUserProfileRepository {
       profile.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
-    if (profile.uid == FirebaseAuth.instance.currentUser?.uid) {
-      currentUserComplete = profile.isComplete;
+    if (profile.uid == ApiClient.shared.user?['firebaseUid']) {
       current.value = profile;
     }
-    debugPrint('👤 [Profile] Saved profile for ${profile.uid}');
   }
 
-  /// Refreshes [currentUserComplete] for whoever is signed in now.
-  ///
-  /// When this phone has no complete profile (new phone, reinstall), the
-  /// name, email, phone and photo saved on the Firebase account are restored
-  /// first. A profile saved only on this phone fills in the account in the
-  /// background.
-  static Future<bool> loadForCurrentUser() async {
-    _docsPath ??= (await getApplicationDocumentsDirectory()).path;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    var profile = uid == null ? null : await getProfile(uid);
-
-    if (uid != null && !(profile?.isComplete ?? false)) {
-      profile = await _restoreFromCloud(uid, profile) ?? profile;
-    } else if (profile != null) {
-      unawaited(
-        ProfileCloudSync.backfillIfMissing(
-          profile,
-          photo: photoFileSync(profile.photoFileName),
-        ),
-      );
+  static Future<UserProfileData> loadFirebaseProfile(User account) async {
+    final uid = account.uid;
+    var profile = await getProfile(uid);
+    final phone = account.phoneNumber;
+    if (profile == null || (phone != null && profile.phoneNumber != phone)) {
+      profile = await _saveFirebaseIdentity(uid, phone);
+    }
+    if (!profile.isComplete) {
+      return await _restoreFromCloud(uid, profile) ?? profile;
     }
 
-    currentUserComplete = profile?.isComplete ?? false;
-    current.value = profile;
-    return currentUserComplete;
+    unawaited(
+      ProfileCloudSync.backfillIfMissing(
+        profile,
+        photo: photoFileSync(profile.photoFileName),
+      ),
+    );
+    return profile;
   }
+
+  static Future<UserProfileData> _saveFirebaseIdentity(
+    String uid,
+    String? phone,
+  ) async {
+    final db = await DbCore.database;
+    final updatedAt = DateTime.now().toIso8601String();
+    return db.transaction((txn) async {
+      await txn.insert(tableName, {
+        'uid': uid,
+        'phone_number': phone,
+        'updated_at': updatedAt,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      if (phone != null) {
+        await txn.update(
+          tableName,
+          {'phone_number': phone, 'updated_at': updatedAt},
+          where: 'uid = ? AND phone_number IS NOT ?',
+          whereArgs: [uid, phone],
+        );
+      }
+      final rows = await txn.query(
+        tableName,
+        where: 'uid = ?',
+        whereArgs: [uid],
+      );
+      return UserProfileData.fromMap(rows.single);
+    });
+  }
+
+  static Map<String, dynamic> toSessionUser(UserProfileData profile) => {
+    'firebaseUid': profile.uid,
+    'phoneNumber': profile.phoneNumber,
+    'firstName': profile.firstName,
+    'lastName': profile.lastName,
+    'email': profile.email,
+    'address': profile.address,
+    'motherTongue': profile.motherTongue,
+    'occupation': profile.occupation,
+    'updatedAt': profile.updatedAt.toIso8601String(),
+    'isProfileComplete': profile.isComplete,
+  };
 
   /// Fills this phone's profile from the Firebase account (name, email,
   /// phone, photo) and saves it to SQLite. Mother tongue and occupation are
@@ -109,7 +140,7 @@ class LocalUserProfileRepository {
     UserProfileData? local,
   ) async {
     final remote = await ProfileCloudSync.fetch();
-    if (remote == null) return null;
+    if (remote == null || remote.profile.uid != uid) return null;
     final r = remote.profile;
 
     var photoFileName = local?.photoFileName;
@@ -148,14 +179,43 @@ class LocalUserProfileRepository {
     return merged;
   }
 
-  /// Forgets the in-memory profile after logout (the saved row stays).
-  static void clearCurrent() {
-    currentUserComplete = false;
-    current.value = null;
+  static UserProfileData fromServer(
+    Map<String, dynamic> user, {
+    String? photoFileName,
+  }) => UserProfileData(
+    uid: user['firebaseUid'] as String,
+    phoneNumber: user['phoneNumber'] as String?,
+    firstName: user['firstName'] as String? ?? '',
+    lastName: user['lastName'] as String? ?? '',
+    email: user['email'] as String? ?? '',
+    address: user['address'] as String?,
+    occupation: user['occupation'] as String?,
+    motherTongue: user['motherTongue'] as String?,
+    photoFileName: photoFileName,
+    updatedAt:
+        DateTime.tryParse(user['updatedAt'] as String? ?? '') ?? DateTime.now(),
+  );
+
+  static Future<void> syncCurrent() async {
+    final user = ApiClient.shared.user;
+    if (user == null) {
+      clearCurrent();
+      return;
+    }
+    String? photo;
+    try {
+      photo = (await getProfile(user['firebaseUid'] as String))?.photoFileName;
+    } catch (_) {
+      // The backend profile can still be displayed without its local photo.
+    }
+    if (identical(user, ApiClient.shared.user)) {
+      current.value = fromServer(user, photoFileName: photo);
+    }
   }
 
-  /// The stored photo for [fileName], if it exists. Needs
-  /// [loadForCurrentUser] to have run once (it caches the documents folder).
+  static void clearCurrent() => current.value = null;
+
+  /// The stored photo for [fileName], if it exists.
   static File? photoFileSync(String? fileName) {
     if (fileName == null || fileName.isEmpty || _docsPath == null) return null;
     final file = File(p.join(_docsPath!, fileName));
@@ -195,6 +255,6 @@ class LocalUserProfileRepository {
     final db = await DbCore.database;
     await db.delete(tableName, where: 'uid = ?', whereArgs: [uid]);
     await deletePhoto(photoFileName);
-    if (FirebaseAuth.instance.currentUser?.uid == uid) clearCurrent();
+    if (ApiClient.shared.user?['firebaseUid'] == uid) clearCurrent();
   }
 }

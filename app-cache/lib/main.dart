@@ -1,7 +1,9 @@
+import 'dart:async';
+
+import 'package:century_ai/core/network/api_client.dart';
 import 'package:century_ai/core/bootstrap/app_dependencies.dart';
 import 'package:century_ai/cubit/auth/auth_cubit.dart';
 import 'package:century_ai/cubit/products/products_cubit.dart';
-import 'package:century_ai/cubit/profile/profile_cubit.dart';
 import 'package:century_ai/cubit/tips/tips_cubit.dart';
 import 'package:century_ai/cubit/upload/upload_cubit.dart';
 import 'package:century_ai/db/db_core.dart';
@@ -24,7 +26,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_portal/flutter_portal.dart';
 import 'package:get_storage/get_storage.dart';
 
-void main() async{
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
@@ -32,7 +34,9 @@ void main() async{
     FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
     return true;
   };
-  if (kDebugMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+  if (kDebugMode &&
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android) {
     // Local Android builds can receive a rejected Play Integrity verdict.
     await FirebaseAuth.instance.setSettings(forceRecaptchaFlow: true);
   }
@@ -41,13 +45,18 @@ void main() async{
   await SelectedImagesRepository.initializeTable();
   await EditHistoryRepository.initializeTable();
   await LocalUserProfileRepository.initializeTable();
-  // Lets the router send signed-in users without a profile to profile setup.
-  await LocalUserProfileRepository.loadForCurrentUser();
-  runApp(
-    Portal(
-      child:  MyApp(),
-    ),
-  );
+  final legacy = GetStorage();
+  for (final key in [
+    'auth_token',
+    'auth_refresh_token',
+    'auth_user_id',
+    'auth_phone',
+  ]) {
+    await legacy.remove(key);
+  }
+  ApiClient.shared.addListener(LocalUserProfileRepository.syncCurrent);
+  unawaited(ApiClient.shared.restore());
+  runApp(Portal(child: MyApp()));
 }
 
 class MyApp extends StatelessWidget {
@@ -69,12 +78,16 @@ class MyApp extends StatelessWidget {
         providers: [
           BlocProvider(create: (_) => NetworkCubit()),
           BlocProvider(
-            create: (_) => ProductsCubit(_deps.productRepository)..loadProducts(),
+            create: (_) =>
+                ProductsCubit(_deps.productRepository)..loadProducts(),
           ),
-          BlocProvider(create: (_) => TipsCubit(_deps.tipsRepository)..loadTips()),
+          BlocProvider(
+            create: (_) => TipsCubit(_deps.tipsRepository)..loadTips(),
+          ),
           BlocProvider(create: (_) => AuthCubit(_deps.authRepository)),
-          BlocProvider(create: (_) => ProfileCubit(_deps.userProfileRepository)),
-          BlocProvider(create: (context) => UploadCubit(context.read<UploadRepository>())),
+          BlocProvider(
+            create: (context) => UploadCubit(context.read<UploadRepository>()),
+          ),
         ],
         child: MaterialApp.router(
           title: 'Century Decor Studio',
@@ -100,10 +113,15 @@ Widget buildOfflineConnectionNotice(BuildContext context, Widget? child) {
       final binding = WidgetsBinding.instance;
       binding.addPostFrameCallback((_) {
         if (!context.mounted ||
-            !context.read<NetworkCubit>().state.contains(ConnectivityResult.none)) {
+            !context.read<NetworkCubit>().state.contains(
+              ConnectivityResult.none,
+            )) {
           return;
         }
-        TLoaders.customToast(context: context, message: 'No Internet Connection');
+        TLoaders.customToast(
+          context: context,
+          message: 'No Internet Connection',
+        );
       });
       binding.ensureVisualUpdate();
     },

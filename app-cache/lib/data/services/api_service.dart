@@ -1,27 +1,16 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:century_ai/core/constants/api_constants.dart';
-import 'package:century_ai/core/network/firebase_auth_interceptor.dart';
+import 'package:century_ai/core/network/api_client.dart';
 import 'package:path/path.dart' as p;
 import 'package:http_parser/http_parser.dart';
 import '../../core/services/image_preprocessor.dart';
 
 class ApiService {
-  late final Dio _dio;
+  ApiService({ApiClient? client}) : _dio = (client ?? ApiClient.shared).dio;
 
-  ApiService() {
-    _dio = Dio(
-      BaseOptions(
-        baseUrl: TApiConstants.baseUrl,
-        connectTimeout: null,
-        receiveTimeout: null,
-        headers: {'Content-Type': 'application/json'},
-      ),
-    );
-
-    // Identifies the signed-in user to the backend (Firebase ID token).
-    _dio.interceptors.add(FirebaseAuthInterceptor(_dio));
-  }
+  final Dio _dio;
+  final Dio _uploads = Dio();
 
   // --- Furniture API ---
 
@@ -68,10 +57,7 @@ class ApiService {
   }) async {
     final url = '${TApiConstants.roomBrowse}/$room';
     final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
-    final response = await _dio.get(
-      url,
-      queryParameters: queryParams,
-    );
+    final response = await _dio.get(url, queryParameters: queryParams);
     return response.data as List<dynamic>;
   }
 
@@ -82,10 +68,7 @@ class ApiService {
   }) async {
     final url = '${TApiConstants.groupBrowse}/$group';
     final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
-    final response = await _dio.get(
-      url,
-      queryParameters: queryParams,
-    );
+    final response = await _dio.get(url, queryParameters: queryParams);
     return response.data as List<dynamic>;
   }
 
@@ -100,10 +83,7 @@ class ApiService {
       queryParams['subCategory'] = subCategory;
     }
     final url = '${TApiConstants.productBrowse}/$product';
-    final response = await _dio.get(
-      url,
-      queryParameters: queryParams,
-    );
+    final response = await _dio.get(url, queryParameters: queryParams);
     return response.data as List<dynamic>;
   }
 
@@ -117,17 +97,16 @@ class ApiService {
     final response = await _dio.get(url, queryParameters: queryParams);
     return response.data as List<dynamic>;
   }
-  
+
   Future<List<dynamic>> getTrendingProducts({
     String? applicationType,
     int limit = 20,
     int offset = 0,
   }) async {
-    final queryParams = <String, dynamic>{
-      'limit': limit,
-      'offset': offset,
-    };
-    if (applicationType != null) queryParams['applicationType'] = applicationType;
+    final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
+    if (applicationType != null) {
+      queryParams['applicationType'] = applicationType;
+    }
     final response = await _dio.get(
       TApiConstants.trendingProducts,
       queryParameters: queryParams,
@@ -140,11 +119,10 @@ class ApiService {
     int limit = 50,
     int offset = 0,
   }) async {
-    final queryParams = <String, dynamic>{
-      'limit': limit,
-      'offset': offset,
-    };
-    if (applicationType != null) queryParams['applicationType'] = applicationType;
+    final queryParams = <String, dynamic>{'limit': limit, 'offset': offset};
+    if (applicationType != null) {
+      queryParams['applicationType'] = applicationType;
+    }
     final response = await _dio.get(
       TApiConstants.favorites,
       queryParameters: queryParams,
@@ -156,20 +134,12 @@ class ApiService {
     required String itemId,
     String type = "FURNITURE",
   }) async {
-    final data = {
-      "itemId": itemId,
-      "itemType": type,
-    };
-    final response = await _dio.post(
-      TApiConstants.favorites,
-      data: data,
-    );
+    final data = {"itemId": itemId, "itemType": type};
+    final response = await _dio.post(TApiConstants.favorites, data: data);
     return response.data;
   }
 
-  Future<dynamic> removeFavorite({
-    required String itemId,
-  }) async {
+  Future<dynamic> removeFavorite({required String itemId}) async {
     final url = '${TApiConstants.favorites}/$itemId';
     final response = await _dio.delete(url);
     return response.data;
@@ -189,9 +159,7 @@ class ApiService {
     final response = await _dio.post(
       TApiConstants.upload,
       data: formData,
-      options: Options(
-        contentType: 'multipart/form-data',
-      ),
+      options: Options(contentType: 'multipart/form-data'),
     );
     final data = response.data;
 
@@ -222,7 +190,7 @@ class ApiService {
 
   Future<void> uploadBinary(String uploadUrl, File file) async {
     final bytes = await file.readAsBytes();
-    await _dio.put(
+    await _uploads.put(
       uploadUrl,
       data: Stream.fromIterable([bytes]),
       options: Options(
@@ -234,13 +202,13 @@ class ApiService {
     );
   }
 
-  Future<Map<String, dynamic>> completeUpload(String uploadId, String storagePath) async {
+  Future<Map<String, dynamic>> completeUpload(
+    String uploadId,
+    String storagePath,
+  ) async {
     final url = '/upload/$uploadId/complete';
     final data = {'storagePath': storagePath};
-    final response = await _dio.post(
-      url,
-      data: data,
-    );
+    final response = await _dio.post(url, data: data);
     final responseData = response.data;
     if (responseData is List) {
       if (responseData.isEmpty) return {};
@@ -254,7 +222,6 @@ class ApiService {
     return responseData as Map<String, dynamic>;
   }
 
-
   Future<List<dynamic>> searchFurnitureByText(
     String query, {
     String? product,
@@ -265,12 +232,22 @@ class ApiService {
     int limit = 20,
     int offset = 0,
   }) async {
-    final queryParams = <String, dynamic>{'q': query, 'limit': limit, 'offset': offset};
+    final queryParams = <String, dynamic>{
+      'q': query,
+      'limit': limit,
+      'offset': offset,
+    };
     if (product != null) queryParams['product'] = product;
-    if (furnitureCategory != null) queryParams['furnitureCategory'] = furnitureCategory;
-    if (interiorCategory != null) queryParams['interiorCategory'] = interiorCategory;
+    if (furnitureCategory != null) {
+      queryParams['furnitureCategory'] = furnitureCategory;
+    }
+    if (interiorCategory != null) {
+      queryParams['interiorCategory'] = interiorCategory;
+    }
     if (subCategory != null) queryParams['subCategory'] = subCategory;
-    if (applicationType != null) queryParams['applicationType'] = applicationType;
+    if (applicationType != null) {
+      queryParams['applicationType'] = applicationType;
+    }
     final response = await _dio.get(
       TApiConstants.searchText,
       queryParameters: queryParams,
@@ -300,15 +277,13 @@ class ApiService {
     if (interiorCategory != null) map['interiorCategory'] = interiorCategory;
     if (subCategory != null) map['subCategory'] = subCategory;
     if (applicationType != null) map['applicationType'] = applicationType;
-    
+
     FormData formData = FormData.fromMap(map);
 
     final response = await _dio.post(
       TApiConstants.searchSimilar,
       data: formData,
-      options: Options(
-        contentType: 'multipart/form-data',
-      ),
+      options: Options(contentType: 'multipart/form-data'),
     );
     return response.data as List<dynamic>;
   }
@@ -324,14 +299,22 @@ class ApiService {
     double? objH,
   }) async {
     if (!await roomImage.exists()) {
-      throw Exception('Room image file does not exist at path: ${roomImage.path}');
+      throw Exception(
+        'Room image file does not exist at path: ${roomImage.path}',
+      );
     }
     if (!await patternImage.exists()) {
-      throw Exception('Pattern image file does not exist at path: ${patternImage.path}');
+      throw Exception(
+        'Pattern image file does not exist at path: ${patternImage.path}',
+      );
     }
 
-    final processedRoomImage = await ImagePreprocessor.preprocessImage(roomImage);
-    final processedPatternImage = await ImagePreprocessor.preprocessImage(patternImage);
+    final processedRoomImage = await ImagePreprocessor.preprocessImage(
+      roomImage,
+    );
+    final processedPatternImage = await ImagePreprocessor.preprocessImage(
+      patternImage,
+    );
 
     String roomFileName = processedRoomImage.path.split('/').last;
     String patternFileName = processedPatternImage.path.split('/').last;
@@ -360,7 +343,6 @@ class ApiService {
 
     FormData formData = FormData.fromMap(dataMap);
 
-
     final response = await _dio.post(
       TApiConstants.tryOnV4,
       data: formData,
@@ -370,16 +352,10 @@ class ApiService {
       ),
     );
 
-
     return response.data as List<int>;
   }
 
-
-
-  Future<List<dynamic>> getMyUploads({
-    int limit = 20,
-    int offset = 0,
-  }) async {
+  Future<List<dynamic>> getMyUploads({int limit = 20, int offset = 0}) async {
     final queryParams = {'limit': limit, 'offset': offset};
     final response = await _dio.get(
       '/me/uploads',
@@ -388,28 +364,10 @@ class ApiService {
     return response.data as List<dynamic>;
   }
 
-  Future<dynamic> deleteMyUpload({
-    required String id,
-  }) async {
+  Future<dynamic> deleteMyUpload({required String id}) async {
     final url = '/me/uploads/$id';
     final response = await _dio.delete(url);
     return response.data;
-  }
-
-  Future<Map<String, dynamic>> getUserById(int id) async {
-    final response = await _dio.get('${TApiConstants.users}/$id');
-    return (response.data as Map).cast<String, dynamic>();
-  }
-
-  Future<Map<String, dynamic>> updateUserById(
-    int id,
-    Map<String, dynamic> payload,
-  ) async {
-    final response = await _dio.put(
-      '${TApiConstants.users}/$id',
-      data: payload,
-    );
-    return (response.data as Map).cast<String, dynamic>();
   }
 
   Future<Map<String, dynamic>> getProductsPage({
@@ -476,10 +434,7 @@ class ApiService {
       uploadUrl,
       data: bytes,
       options: Options(
-        headers: {
-          'Content-Type': 'image/png',
-          'Content-Length': bytes.length,
-        },
+        headers: {'Content-Type': 'image/png', 'Content-Length': bytes.length},
       ),
     );
   }

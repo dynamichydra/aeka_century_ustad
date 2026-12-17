@@ -10,9 +10,33 @@ class AuthCubit extends Cubit<AuthState> {
 
   AuthCubit(this._authRepository) : super(const AuthState()) {
     // Android can verify the SMS on its own; treat that as a normal sign-in.
-    _autoSignInSub = _authRepository.autoSignIns.listen((session) {
-      emit(state.copyWith(status: AuthStatus.authenticated, session: session));
-    });
+    _autoSignInSub = _authRepository.autoSignIns.listen(
+      (session) {
+        emit(
+          state.copyWith(status: AuthStatus.authenticated, session: session),
+        );
+      },
+      onError: (Object error) => _emitFailure(error),
+    );
+  }
+
+  void _emitFailure(Object error) {
+    if (error is AuthBlockException) {
+      emit(
+        state.copyWith(
+          status: AuthStatus.blocked,
+          blockReason: error.reason,
+          errorMessage: error.message,
+        ),
+      );
+      return;
+    }
+    emit(
+      state.copyWith(
+        status: AuthStatus.error,
+        errorMessage: error.toString(),
+      ),
+    );
   }
 
   Future<void> requestOtp(String phone) async {
@@ -28,9 +52,7 @@ class AuthCubit extends Cubit<AuthState> {
       if (state.status == AuthStatus.authenticated) return;
       emit(state.copyWith(status: AuthStatus.otpSent));
     } catch (e) {
-      emit(
-        state.copyWith(status: AuthStatus.error, errorMessage: e.toString()),
-      );
+      _emitFailure(e);
     }
   }
 
@@ -46,9 +68,7 @@ class AuthCubit extends Cubit<AuthState> {
       final session = await _authRepository.verifyOtp(phone: phone, otp: otp);
       emit(state.copyWith(status: AuthStatus.authenticated, session: session));
     } catch (e) {
-      emit(
-        state.copyWith(status: AuthStatus.error, errorMessage: e.toString()),
-      );
+      _emitFailure(e);
     }
   }
 
@@ -58,6 +78,7 @@ class AuthCubit extends Cubit<AuthState> {
   }
 
   void resetStatus() {
+    _authRepository.cancelOtp();
     emit(state.copyWith(status: AuthStatus.initial, errorMessage: null));
   }
 

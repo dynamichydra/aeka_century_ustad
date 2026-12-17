@@ -1,23 +1,11 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
-import 'package:century_ai/core/constants/api_constants.dart';
-import 'package:century_ai/core/network/firebase_auth_interceptor.dart';
+import 'package:century_ai/core/network/api_client.dart';
 import '../models/edit_record.dart';
 import '../../../../core/services/image_preprocessor.dart';
 
 class UserEditsService {
-  final Dio _dio = Dio(
-    BaseOptions(
-      baseUrl: TApiConstants.baseUrl,
-      connectTimeout: null,
-      receiveTimeout: null,
-    ),
-  );
-
-  UserEditsService() {
-    // The backend identifies the user from the Firebase ID token.
-    _dio.interceptors.add(FirebaseAuthInterceptor(_dio));
-  }
+  final Dio _dio = ApiClient.shared.dio;
 
   /// Fetch the signed-in user's edits, optionally filtered by furnitureId
   Future<List<EditRecord>> getEdits({String? furnitureId}) async {

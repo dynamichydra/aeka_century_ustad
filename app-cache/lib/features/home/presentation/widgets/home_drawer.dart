@@ -3,7 +3,6 @@ import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/core/constants/sample_bsm_contact.dart';
 import 'package:century_ai/cubit/auth/auth_cubit.dart';
 import 'package:century_ai/db/repositories/local_user_profile_repository.dart';
-import 'package:century_ai/features/auth/data/auth_storage.dart';
 import 'package:century_ai/features/auth/presentation/widgets/user_avatar.dart';
 import 'package:century_ai/router/app_routes.dart';
 import 'package:flutter/material.dart';
@@ -171,7 +170,6 @@ class HomeDrawer extends StatelessWidget {
 
     context.read<UploadCubit>().reset();
     await context.read<AuthCubit>().logout();
-    await AuthStorage.clearSession();
     LocalUserProfileRepository.clearCurrent();
     if (context.mounted) context.go(AppRoutes.login);
   }

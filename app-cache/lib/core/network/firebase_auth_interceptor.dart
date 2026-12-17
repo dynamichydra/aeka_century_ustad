@@ -6,21 +6,23 @@ import 'package:firebase_auth/firebase_auth.dart';
 /// must never fall back to the API's shared signed-out owner.
 class FirebaseAuthInterceptor extends Interceptor {
   FirebaseAuthInterceptor(this._dio, {FirebaseAuth? auth})
-    : _auth = auth ?? FirebaseAuth.instance;
+    : _firebaseAuth = auth;
 
   final Dio _dio;
-  final FirebaseAuth _auth;
+  final FirebaseAuth? _firebaseAuth;
+  FirebaseAuth get _auth => _firebaseAuth ?? FirebaseAuth.instance;
 
   static const _ownerKey = 'firebase_auth_owner';
   static const _retriedKey = 'firebase_auth_retried';
   static final _apiHost = Uri.parse(TApiConstants.baseUrl).host;
 
   static bool _isApiRequest(RequestOptions options) =>
-      options.uri.scheme == 'https' && options.uri.host == _apiHost;
+      options.uri.scheme.startsWith('http') && options.uri.host == _apiHost;
 
   static bool _requiresAccount(RequestOptions options) {
     final path = options.uri.path;
-    return path.startsWith('/me/') ||
+    return path == '/profile' ||
+        path.startsWith('/me/') ||
         path.startsWith('/upload/') ||
         path == '/tryon/feedback';
   }
@@ -66,20 +68,20 @@ class FirebaseAuthInterceptor extends Interceptor {
 
   @override
   Future<void> onError(
-    DioException error,
+    DioException err,
     ErrorInterceptorHandler handler,
   ) async {
-    final options = error.requestOptions;
+    final options = err.requestOptions;
     final user = _auth.currentUser;
     // Try only reads. A write may already have committed, and multipart streams
     // can only be consumed once.
-    if (error.response?.statusCode != 401 ||
+    if (err.response?.statusCode != 401 ||
         !_isApiRequest(options) ||
         options.method != 'GET' ||
         user == null ||
         options.extra[_ownerKey] != user.uid ||
         options.extra[_retriedKey] == true) {
-      return handler.next(error);
+      return handler.next(err);
     }
 
     try {
@@ -94,6 +96,6 @@ class FirebaseAuthInterceptor extends Interceptor {
     } catch (_) {
       // Expose the original authorization error.
     }
-    handler.next(error);
+    handler.next(err);
   }
 }

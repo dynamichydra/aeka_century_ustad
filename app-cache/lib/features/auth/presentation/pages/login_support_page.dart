@@ -1,5 +1,6 @@
 import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/core/constants/sample_bsm_contact.dart';
+import 'package:century_ai/data/repositories/auth_repository.dart';
 import 'package:century_ai/features/auth/presentation/widgets/auth_widgets.dart';
 import 'package:century_ai/router/app_routes.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,15 @@ import 'package:url_launcher/url_launcher.dart';
 class LoginSupportPage extends StatelessWidget {
   const LoginSupportPage.loginLimit({super.key})
     : title = 'Login limit reached',
+      headline = null,
+      role = 'BSM',
+      name = SampleBsmContact.name,
+      phone = SampleBsmContact.phone,
+      email = SampleBsmContact.email;
+
+  const LoginSupportPage.accountDeactivated({super.key})
+    : title = 'Account deactivated',
+      headline = 'This account has been deactivated. Contact BSM for help.',
       role = 'BSM',
       name = SampleBsmContact.name,
       phone = SampleBsmContact.phone,
@@ -17,12 +27,20 @@ class LoginSupportPage extends StatelessWidget {
 
   const LoginSupportPage.noAccount({super.key})
     : title = 'No account found',
+      headline = null,
       role = 'admin',
       name = 'Ravi Mehta',
       phone = '+1 202 555 0143',
       email = 'admin@example.com';
 
+  static String routeFor(AuthBlockReason? reason) => switch (reason) {
+    AuthBlockReason.noAccountFound => AppRoutes.noAccountPreview,
+    AuthBlockReason.accountDeactivated => AppRoutes.accountDeactivated,
+    AuthBlockReason.loginLimitReached || null => AppRoutes.loginLimitPreview,
+  };
+
   final String title;
+  final String? headline;
   final String role;
   final String name;
   final String phone;
@@ -86,7 +104,7 @@ class LoginSupportPage extends StatelessWidget {
                                 header: true,
                                 label: title,
                                 child: Text(
-                                  'Contact $role to login',
+                                  headline ?? 'Contact $role to login',
                                   textAlign: TextAlign.center,
                                   style: theme.titleMedium?.copyWith(
                                     color: const Color(0xFF555555),

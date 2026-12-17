@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:century_ai/core/constants/colors.dart';
+import 'package:century_ai/data/models/user_profile.dart';
 import 'package:century_ai/data/services/profile_cloud_sync.dart';
-import 'package:century_ai/features/auth/data/auth_storage.dart';
-import 'package:century_ai/db/models/user_profile_data.dart';
+import 'package:century_ai/cubit/auth/auth_cubit.dart';
+import 'package:century_ai/data/repositories/user_profile_repository.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:century_ai/db/repositories/local_user_profile_repository.dart';
 import 'package:century_ai/features/auth/presentation/widgets/auth_widgets.dart';
 import 'package:century_ai/router/app_routes.dart';
@@ -27,14 +29,7 @@ String _normalizeIndianPhone(String value) {
       : digits;
 }
 
-/// The user's profile, saved in the local SQLite database (the name is also
-/// set as the Firebase display name).
-///
-/// - Setup ([viewMode] false): shown after sign-in to users without a complete
-///   profile (first name, last name and email); starts editable, Submit goes
-///   home.
-/// - Profile ([viewMode] true): opened from the drawer; shows the details
-///   read-only with an Edit button, and Update saves and returns to viewing.
+/// Mandatory onboarding and editing for the current backend profile.
 class ProfileSetupPage extends StatefulWidget {
   final bool viewMode;
 
@@ -52,9 +47,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
   final _firstName = TextEditingController();
   final _lastName = TextEditingController();
   final _email = TextEditingController();
-  late final _phone = TextEditingController(
-    text: FirebaseAuth.instance.currentUser?.phoneNumber ?? '',
-  );
+  final _phone = TextEditingController();
   final _address = TextEditingController();
 
   String? _motherTongue;
@@ -68,6 +61,12 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
   File? _pickedPhoto;
 
   bool _saving = false;
+  bool _loading = true;
+  bool _loadFailed = false;
+  String? _loadError;
+  UserProfile? _loadedProfile;
+  final _fieldErrors = <String, String>{};
+  String? _submitError;
   bool _deletingAccount = false;
   bool _deleteProcessing = false;
 
@@ -84,6 +83,8 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
       return;
     }
 
+    final auth = context.read<AuthCubit>();
+    final profileRepo = context.read<UserProfileRepository>();
     setState(() => _deletingAccount = true);
     var stage = 'phone verification';
     var deletionSucceeded = false;
@@ -104,26 +105,28 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
         );
       }
 
-      stage = 'profile data cleanup';
+      stage = 'profile deletion';
       final profile = await LocalUserProfileRepository.getProfile(user.uid);
-      // Cleanup is best effort: a Storage rule or outage must not stop the
-      // Firebase Authentication account from being deleted.
-      await ProfileCloudSync.delete(user.uid);
-
-      stage = 'Firebase Auth account deletion';
-      await user.delete();
-      await AuthStorage.clearSession();
-      LocalUserProfileRepository.clearCurrent();
-      try {
-        await LocalUserProfileRepository.deleteProfile(
-          user.uid,
-          photoFileName: profile?.photoFileName,
-        );
-      } catch (_) {
-        // Auth is already deleted; local cleanup must not block sign-out.
-      }
+      await profileRepo.deleteAccountSequence(
+        cleanupBeforeBackendDelete: () => ProfileCloudSync.delete(user.uid),
+        deleteFirebaseUser: () async {
+          stage = 'Firebase Auth account deletion';
+          await user.delete();
+        },
+        clearSessionAndSignOut: auth.logout,
+        cleanupLocalAfterDelete: () async {
+          LocalUserProfileRepository.clearCurrent();
+          await LocalUserProfileRepository.deleteProfile(
+            user.uid,
+            photoFileName: profile?.photoFileName,
+          );
+        },
+      );
       deletionSucceeded = true;
       if (mounted) context.go(AppRoutes.login);
+    } on ProfileApiException catch (error) {
+      debugPrint('[Account deletion] $stage failed: ${error.message}');
+      _showDeleteError(error.message);
     } on FirebaseAuthException catch (error) {
       debugPrint(
         '[Account deletion] $stage failed (Firebase Auth ${error.code})',
@@ -231,45 +234,71 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     _load();
   }
 
-  Future<void> _load() async {
-    final user = _user;
-    if (user == null) return;
-    final profile = await LocalUserProfileRepository.getProfile(user.uid);
-    final photo = await LocalUserProfileRepository.photoFile(
-      profile?.photoFileName,
-    );
-    if (!mounted) return;
-
-    setState(() {
-      if (profile != null) {
-        _firstName.text = profile.firstName;
-        _lastName.text = profile.lastName;
-        _email.text = profile.email;
-        _address.text = profile.address ?? '';
-        _motherTongue = _validOption(
-          profile.motherTongue,
-          ProfileSetupPage.motherTongues,
-        );
-        _occupation = _validOption(
-          profile.occupation,
-          ProfileSetupPage.occupations,
-        );
-        _savedPhotoFileName = profile.photoFileName;
-        _savedPhoto = photo;
-      } else {
-        // First visit: start from what Firebase already knows, if anything.
-        final parts = (user.displayName ?? '').trim().split(RegExp(r'\s+'));
-        if (parts.first.isNotEmpty) {
-          _firstName.text = parts.first;
-          _lastName.text = parts.skip(1).join(' ');
-        }
-        _email.text = user.email ?? '';
-      }
-    });
+  String? _nonEmptyOrNull(String? value) {
+    final trimmed = value?.trim() ?? '';
+    return trimmed.isEmpty ? null : trimmed;
   }
 
-  String? _validOption(String? value, List<String> options) =>
-      options.contains(value) ? value : null;
+  Future<void> _load() async {
+    final repository = context.read<UserProfileRepository>();
+    setState(() {
+      _loading = true;
+      _loadFailed = false;
+      _loadError = null;
+    });
+    try {
+      final remote = await repository.fetchProfile();
+      final uid = repository.current?['firebaseUid'] as String?;
+      final local = uid != null && uid.isNotEmpty
+          ? await LocalUserProfileRepository.getProfile(uid)
+          : null;
+      final photo = await LocalUserProfileRepository.photoFile(
+        local?.photoFileName,
+      );
+      if (!mounted) return;
+      setState(() {
+        _loadedProfile = remote;
+        _firstName.text = _nonEmptyOrNull(remote.firstName) ??
+            local?.firstName ??
+            '';
+        _lastName.text = _nonEmptyOrNull(remote.lastName) ??
+            local?.lastName ??
+            '';
+        _email.text = _nonEmptyOrNull(remote.email) ?? local?.email ?? '';
+        _address.text = _nonEmptyOrNull(remote.address) ??
+            local?.address ??
+            '';
+        _phone.text = _nonEmptyOrNull(remote.phoneNumber) ??
+            (repository.current?['phoneNumber'] as String? ?? '')
+                .trim();
+        _motherTongue =
+            _nonEmptyOrNull(remote.motherTongue) ??
+            _nonEmptyOrNull(local?.motherTongue);
+        _occupation =
+            _nonEmptyOrNull(remote.occupation) ??
+            _nonEmptyOrNull(local?.occupation);
+        _savedPhotoFileName = local?.photoFileName;
+        _savedPhoto = photo;
+        _loading = false;
+      });
+    } on ProfileApiException catch (error) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+          _loadError = error.message;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+          _loadError = 'Could not load profile. Please try again.';
+        });
+      }
+    }
+  }
 
   Future<void> _pickPhoto() async {
     if (!_editing) return;
@@ -319,73 +348,106 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     }
   }
 
-  Future<void> _submit() async {
-    FocusScope.of(context).unfocus();
-    final user = _user;
-    if (user == null || !_formKey.currentState!.validate()) return;
+  void _clearFieldError(String name) {
+    if (_fieldErrors.containsKey(name)) {
+      setState(() => _fieldErrors.remove(name));
+    }
+  }
 
+  Future<void> _submit() async {
+    if (_saving) return;
+    FocusScope.of(context).unfocus();
+    final hadServerErrors = _fieldErrors.isNotEmpty;
+    setState(() {
+      _fieldErrors.clear();
+      _submitError = null;
+    });
+    if (hadServerErrors) {
+      // Let FormFields rebuild with cleared forceErrorText before validating.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    if (!_formKey.currentState!.validate()) return;
+
+    final repository = context.read<UserProfileRepository>();
+    final uid = repository.current?['firebaseUid'] as String?;
+    final draft = UserProfile(
+      firstName: _firstName.text.trim(),
+      lastName: _lastName.text.trim(),
+      email: _email.text.trim(),
+      address: _address.text.trim(),
+      motherTongue: (_motherTongue ?? '').trim(),
+      occupation: (_occupation ?? '').trim(),
+      phoneNumber: _phone.text.trim(),
+    );
+    final photo = _pickedPhoto;
+    final oldFile = _savedPhotoFileName;
+    String? newFile;
     setState(() => _saving = true);
     try {
-      var photoFileName = _savedPhotoFileName;
-      if (_pickedPhoto != null) {
-        photoFileName = await LocalUserProfileRepository.storePhoto(
-          user.uid,
-          _pickedPhoto!,
-        );
-        await LocalUserProfileRepository.deletePhoto(_savedPhotoFileName);
+      if (photo != null && uid != null && uid.isNotEmpty) {
+        newFile = await LocalUserProfileRepository.storePhoto(uid, photo);
       }
-
-      final first = _firstName.text.trim();
-      final last = _lastName.text.trim();
-      final profile = UserProfileData(
-        uid: user.uid,
-        phoneNumber: user.phoneNumber,
-        firstName: first,
-        lastName: last,
-        email: _email.text.trim(),
-        address: _address.text.trim(),
-        motherTongue: _motherTongue,
-        occupation: _occupation,
-        photoFileName: photoFileName,
-        updatedAt: DateTime.now(),
-      );
-      await LocalUserProfileRepository.saveProfile(profile);
-
-      // Name, email and photo also go on the Firebase account, so a new
-      // phone or reinstall can restore them. Capped so Submit never hangs.
-      await ProfileCloudSync.push(
-        profile,
-        newPhoto: _pickedPhoto != null
-            ? LocalUserProfileRepository.photoFileSync(photoFileName)
+      if (!mounted) return;
+      if (uid != null &&
+          uid.isNotEmpty &&
+          repository.current?['firebaseUid'] != uid) {
+        return;
+      }
+      final saved = await repository.saveProfile(
+        draft,
+        previous: (_loadedProfile?.isComplete ?? false)
+            ? _loadedProfile
             : null,
-      ).timeout(const Duration(seconds: 20), onTimeout: () {});
-
-      if (!mounted) return;
-      if (widget.viewMode) {
-        // Back to the read-only profile, now showing the saved details.
-        setState(() {
-          _saving = false;
-          _editing = false;
-          _savedPhotoFileName = photoFileName;
-          _savedPhoto = _pickedPhoto != null
-              ? LocalUserProfileRepository.photoFileSync(photoFileName)
-              : _savedPhoto;
-          _pickedPhoto = null;
-        });
-        TLoaders.customToast(context: context, message: 'Profile updated');
-      } else if (context.canPop()) {
-        context.pop();
-      } else {
-        context.go(AppRoutes.home);
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      TLoaders.errorSnackBar(
-        context: context,
-        title: 'Could not save profile',
-        message: e.toString(),
+        photoFileName: newFile ?? oldFile,
+        photoChanged: newFile != null,
       );
+      if (newFile != null) {
+        await LocalUserProfileRepository.deletePhoto(oldFile);
+      }
+      if (!mounted) return;
+      final resolvedPhotoName = newFile ?? oldFile;
+      setState(() {
+        _loadedProfile = saved;
+        _firstName.text = saved.firstName;
+        _lastName.text = saved.lastName;
+        _email.text = saved.email;
+        _address.text = saved.address;
+        if (saved.phoneNumber.isNotEmpty) {
+          _phone.text = saved.phoneNumber;
+        }
+        _motherTongue = _nonEmptyOrNull(saved.motherTongue);
+        _occupation = _nonEmptyOrNull(saved.occupation);
+        _editing = false;
+        _savedPhotoFileName = resolvedPhotoName;
+        _savedPhoto = LocalUserProfileRepository.photoFileSync(
+          resolvedPhotoName,
+        );
+        _pickedPhoto = null;
+      });
+      if (widget.viewMode) {
+        TLoaders.customToast(context: context, message: 'Profile updated');
+      }
+    } on ProfileApiException catch (error) {
+      if (newFile != null) {
+        await LocalUserProfileRepository.deletePhoto(newFile);
+      }
+      if (!mounted) return;
+      setState(() {
+        _fieldErrors.addAll(error.fieldErrors);
+        _submitError = error.message;
+      });
+    } catch (_) {
+      if (newFile != null) {
+        await LocalUserProfileRepository.deletePhoto(newFile);
+      }
+      if (mounted) {
+        setState(
+          () => _submitError = 'Could not save your profile. Please try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -401,7 +463,8 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
 
   @override
   Widget build(BuildContext context) {
-    final canPop = context.canPop();
+    final hasGoRouter = GoRouter.maybeOf(context) != null;
+    final canPop = hasGoRouter ? context.canPop() : Navigator.canPop(context);
     final photo = _pickedPhoto ?? _savedPhoto;
 
     return Scaffold(
@@ -415,7 +478,9 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
         leading: canPop
             ? IconButton(
                 icon: const Icon(Icons.arrow_back, color: TColors.pureBlack),
-                onPressed: () => context.pop(),
+                onPressed: () => hasGoRouter
+                    ? context.pop()
+                    : Navigator.maybePop(context),
               )
             : null,
         title: const Text(
@@ -427,202 +492,253 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
           ),
         ),
         actions: [
+          if (!widget.viewMode)
+            TextButton(
+              onPressed: _saving
+                  ? null
+                  : () => context.read<AuthCubit>().logout(),
+              child: const Text('Sign out'),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 20),
             child: Image.asset(AuthAssets.starLogo, width: 30),
           ),
         ],
       ),
-      body: Stack(
-        children: [
-          GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: () => FocusScope.of(context).unfocus(),
-            child: SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(
-                        child: _ProfilePhoto(photo: photo, onTap: _pickPhoto),
-                      ),
-                      const SizedBox(height: 14),
-                      if (_editing)
-                        Center(
-                          child: GestureDetector(
-                            onTap: _pickPhoto,
-                            child: const Text(
-                              'Edit',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF555555),
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        _NameHeader(
-                          name: '${_firstName.text} ${_lastName.text}'.trim(),
-                          phone: _user?.phoneNumber,
-                        ),
-                      const SizedBox(height: 14),
-                      _UnderlinedField(
-                        label: 'First Name*',
-                        controller: _firstName,
-                        readOnly: !_editing,
-                        textCapitalization: TextCapitalization.words,
-                        autofillHints: const [AutofillHints.givenName],
-                        validator: (v) => (v ?? '').trim().isEmpty
-                            ? 'Please enter your first name'
-                            : null,
-                      ),
-                      const SizedBox(height: 14),
-                      _UnderlinedField(
-                        label: 'Last Name*',
-                        controller: _lastName,
-                        readOnly: !_editing,
-                        textCapitalization: TextCapitalization.words,
-                        autofillHints: const [AutofillHints.familyName],
-                        validator: (v) => (v ?? '').trim().isEmpty
-                            ? 'Please enter your last name'
-                            : null,
-                      ),
-                      const SizedBox(height: 14),
-                      _UnderlinedField(
-                        label: 'E-mail*',
-                        controller: _email,
-                        readOnly: !_editing,
-                        keyboardType: TextInputType.emailAddress,
-                        autofillHints: const [AutofillHints.email],
-                        textInputAction: TextInputAction.next,
-                        validator: (v) {
-                          final value = (v ?? '').trim();
-                          if (value.isEmpty) return 'Please enter your email';
-                          final ok = RegExp(
-                            r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
-                          ).hasMatch(value);
-                          return ok ? null : 'Please enter a valid email';
-                        },
-                      ),
-                      const SizedBox(height: 14),
-                      _UnderlinedField(
-                        label: 'Mobile Number',
-                        controller: _phone,
-                        readOnly: true,
-                        validator: (_) => null,
-                      ),
-                      const SizedBox(height: 14),
-                      _UnderlinedField(
-                        label: 'Address',
-                        controller: _address,
-                        readOnly: !_editing,
-                        textCapitalization: TextCapitalization.words,
-                        keyboardType: TextInputType.streetAddress,
-                        autofillHints: const [AutofillHints.fullStreetAddress],
-                        textInputAction: TextInputAction.done,
-                        validator: (_) => null,
-                      ),
-                      const SizedBox(height: 14),
-                      const Text(
-                        'Take Personalization to the next level by adding more '
-                        'details to your profile',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF555555),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      _OptionDropdown(
-                        hint: 'Select Your Mother Tongue',
-                        value: _motherTongue,
-                        options: ProfileSetupPage.motherTongues,
-                        enabled: _editing,
-                        onChanged: (v) => setState(() => _motherTongue = v),
-                      ),
-                      const SizedBox(height: 10),
-                      _OptionDropdown(
-                        hint: 'Select Your Occupation',
-                        value: _occupation,
-                        options: ProfileSetupPage.occupations,
-                        enabled: _editing,
-                        onChanged: (v) => setState(() => _occupation = v),
-                      ),
-                      const SizedBox(height: 24),
-                      Center(
-                        child: _editing
-                            ? AuthPrimaryButton(
-                                label: widget.viewMode ? 'Update' : 'Submit',
-                                loading: _saving,
-                                onPressed: _submit,
-                              )
-                            : AuthPrimaryButton(
-                                label: 'Edit',
-                                onPressed: () =>
-                                    setState(() => _editing = true),
-                              ),
-                      ),
-                      if (widget.viewMode && !_editing) ...[
-                        const SizedBox(height: 16),
-                        TextButton(
-                          onPressed: _deletingAccount ? null : _deleteAccount,
-                          child: Text(
-                            _deletingAccount
-                                ? 'Deleting account…'
-                                : 'Delete account',
-                            style: const TextStyle(
-                              color: Color(0xFF777777),
-                              fontSize: 14,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _loadFailed
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _loadError ?? 'Could not load profile.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Color(0xFF555555)),
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: _load,
+                      child: const Text('Retry'),
+                    ),
+                  ],
                 ),
               ),
-            ),
-          ),
-          if (_deleteProcessing)
-            Positioned.fill(
-              child: AbsorbPointer(
-                child: ColoredBox(
-                  color: const Color(0x66000000),
-                  child: Center(
-                    child: Material(
-                      color: TColors.pureWhite,
-                      borderRadius: BorderRadius.circular(16),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 20,
-                        ),
+            )
+          : Stack(
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () => FocusScope.of(context).unfocus(),
+                  child: SafeArea(
+                    top: false,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                      child: Form(
+                        key: _formKey,
                         child: Column(
-                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const CircularProgressIndicator(
-                              color: TColors.vividRed,
+                            Center(
+                              child: _ProfilePhoto(
+                                photo: photo,
+                                onTap: _pickPhoto,
+                              ),
                             ),
-                            const SizedBox(height: 16),
-                            Text(
-                              'Verifying phone and deleting account…',
-                              style: Theme.of(context).textTheme.bodyMedium,
+                            const SizedBox(height: 14),
+                            if (_editing)
+                              Center(
+                                child: GestureDetector(
+                                  onTap: _pickPhoto,
+                                  child: const Text(
+                                    'Edit',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF555555),
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              _NameHeader(
+                                name: '${_firstName.text} ${_lastName.text}'
+                                    .trim(),
+                                phone: _phone.text,
+                              ),
+                            const SizedBox(height: 14),
+                            _UnderlinedField(
+                              label: 'First Name*',
+                              controller: _firstName,
+                              readOnly: !_editing,
+                              textCapitalization: TextCapitalization.words,
+                              autofillHints: const [AutofillHints.givenName],
+                              validator: ProfileValidator.validateFirstName,
+                              errorText: _fieldErrors['firstName'],
+                              onChanged: (_) => _clearFieldError('firstName'),
                             ),
+                            const SizedBox(height: 14),
+                            _UnderlinedField(
+                              label: 'Last Name*',
+                              controller: _lastName,
+                              readOnly: !_editing,
+                              textCapitalization: TextCapitalization.words,
+                              autofillHints: const [AutofillHints.familyName],
+                              validator: ProfileValidator.validateLastName,
+                              errorText: _fieldErrors['lastName'],
+                              onChanged: (_) => _clearFieldError('lastName'),
+                            ),
+                            const SizedBox(height: 14),
+                            _UnderlinedField(
+                              label: 'E-mail*',
+                              errorText: _fieldErrors['email'],
+                              onChanged: (_) => _clearFieldError('email'),
+                              controller: _email,
+                              readOnly: !_editing,
+                              keyboardType: TextInputType.emailAddress,
+                              autofillHints: const [AutofillHints.email],
+                              textInputAction: TextInputAction.next,
+                              validator: ProfileValidator.validateEmail,
+                            ),
+                            const SizedBox(height: 14),
+                            _UnderlinedField(
+                              label: 'Mobile Number',
+                              controller: _phone,
+                              readOnly: true,
+                              validator: (_) => null,
+                            ),
+                            const SizedBox(height: 14),
+                            _UnderlinedField(
+                              label: 'Address*',
+                              errorText: _fieldErrors['address'],
+                              onChanged: (_) => _clearFieldError('address'),
+                              controller: _address,
+                              readOnly: !_editing,
+                              textCapitalization: TextCapitalization.words,
+                              keyboardType: TextInputType.streetAddress,
+                              autofillHints: const [
+                                AutofillHints.fullStreetAddress,
+                              ],
+                              textInputAction: TextInputAction.done,
+                              validator: ProfileValidator.validateAddress,
+                            ),
+                            const SizedBox(height: 14),
+                            _OptionDropdown(
+                              hint: 'Select Your Mother Tongue',
+                              value: _motherTongue,
+                              options: {
+                                ...ProfileSetupPage.motherTongues,
+                                ?_motherTongue,
+                              }.toList(),
+                              validator: ProfileValidator.validateMotherTongue,
+                              errorText: _fieldErrors['motherTongue'],
+                              enabled: _editing,
+                              onChanged: (value) => setState(() {
+                                _motherTongue = value;
+                                _fieldErrors.remove('motherTongue');
+                              }),
+                            ),
+                            const SizedBox(height: 10),
+                            _OptionDropdown(
+                              hint: 'Select Your Occupation',
+                              value: _occupation,
+                              options: {
+                                ...ProfileSetupPage.occupations,
+                                ?_occupation,
+                              }.toList(),
+                              validator: ProfileValidator.validateOccupation,
+                              errorText: _fieldErrors['occupation'],
+                              enabled: _editing,
+                              onChanged: (value) => setState(() {
+                                _occupation = value;
+                                _fieldErrors.remove('occupation');
+                              }),
+                            ),
+                            const SizedBox(height: 24),
+                            if (_submitError case final message?)
+                              Text(
+                                message,
+                                style: const TextStyle(color: TColors.vividRed),
+                              ),
+                            Center(
+                              child: _editing
+                                  ? AuthPrimaryButton(
+                                      label: widget.viewMode
+                                          ? 'Update'
+                                          : 'Submit',
+                                      loading: _saving,
+                                      onPressed: _submit,
+                                    )
+                                  : AuthPrimaryButton(
+                                      label: 'Edit',
+                                      onPressed: () =>
+                                          setState(() => _editing = true),
+                                    ),
+                            ),
+                            if (widget.viewMode && !_editing) ...[
+                              const SizedBox(height: 16),
+                              TextButton(
+                                onPressed: _deletingAccount
+                                    ? null
+                                    : _deleteAccount,
+                                child: Text(
+                                  _deletingAccount
+                                      ? 'Deleting account…'
+                                      : 'Delete account',
+                                  style: const TextStyle(
+                                    color: Color(0xFF777777),
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
+                if (_deleteProcessing)
+                  Positioned.fill(
+                    child: AbsorbPointer(
+                      child: ColoredBox(
+                        color: const Color(0x66000000),
+                        child: Center(
+                          child: Material(
+                            color: TColors.pureWhite,
+                            borderRadius: BorderRadius.circular(16),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 20,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const CircularProgressIndicator(
+                                    color: TColors.vividRed,
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    'Verifying phone and deleting account…',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodyMedium,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
     );
   }
 }
@@ -750,7 +866,7 @@ class _DeleteAccountVerificationSheetState
             Text(
               _otpStep
                   ? 'Enter the OTP sent to +91 ${_normalize(widget.registeredPhone)}.'
-                  : 'Your account and profile data will be permanently deleted. '
+                  : 'Your Firebase sign-in and local profile data will be deleted. '
                         'Enter your registered mobile number to proceed.',
               style: const TextStyle(
                 fontSize: 13,
@@ -863,6 +979,8 @@ class _UnderlinedField extends StatelessWidget {
   final String label;
   final TextEditingController controller;
   final String? Function(String?) validator;
+  final String? errorText;
+  final ValueChanged<String>? onChanged;
   final TextInputType? keyboardType;
   final TextCapitalization textCapitalization;
   final Iterable<String>? autofillHints;
@@ -873,6 +991,8 @@ class _UnderlinedField extends StatelessWidget {
     required this.label,
     required this.controller,
     required this.validator,
+    this.errorText,
+    this.onChanged,
     this.readOnly = false,
     this.keyboardType,
     this.textCapitalization = TextCapitalization.none,
@@ -899,6 +1019,7 @@ class _UnderlinedField extends StatelessWidget {
         ),
         TextFormField(
           controller: controller,
+          onChanged: onChanged,
           validator: validator,
           readOnly: readOnly,
           enableInteractiveSelection: !readOnly,
@@ -911,6 +1032,7 @@ class _UnderlinedField extends StatelessWidget {
             fontWeight: FontWeight.w700,
             color: TColors.pureBlack,
           ),
+          forceErrorText: errorText,
           decoration: const InputDecoration(
             isDense: true,
             filled: false,
@@ -939,6 +1061,8 @@ class _OptionDropdown extends StatelessWidget {
   final List<String> options;
   final ValueChanged<String?> onChanged;
   final bool enabled;
+  final String? Function(String?) validator;
+  final String? errorText;
 
   const _OptionDropdown({
     required this.hint,
@@ -946,6 +1070,8 @@ class _OptionDropdown extends StatelessWidget {
     required this.options,
     required this.onChanged,
     this.enabled = true,
+    required this.validator,
+    this.errorText,
   });
 
   static final _box = OutlineInputBorder(
@@ -962,6 +1088,8 @@ class _OptionDropdown extends StatelessWidget {
         // profile loads or the value changes.
         key: ValueKey(value),
         initialValue: value,
+        validator: validator,
+        forceErrorText: errorText,
         isExpanded: true,
         isDense: true,
         icon: enabled
