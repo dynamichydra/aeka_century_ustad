@@ -238,7 +238,7 @@ void main() {
     });
   });
 
-  group('ImageEditCubit token deduction before try-on', () {
+  group('ImageEditCubit token deduction on Apply only', () {
     late Dio dio;
     late ApiClient client;
     late TokenService tokenService;
@@ -272,34 +272,38 @@ void main() {
       client.dispose();
     });
 
-    test('deducts 1 token before calling tryOnFurnitureV4 and updates balance', () async {
+    test('generateAIImage previews laminate without calling /tokens/use when credits remain', () async {
+      var tokenUseCalls = 0;
+      var tokenMeCalls = 0;
       dio.httpClientAdapter = _Adapter((request) {
-        expect(request.path, '/tokens/use');
-        expect(request.data, {'amount': 1, 'reason': 'tryon_generate'});
-        return _json(200, {
-          'uid': 'uid-1',
-          'totalTokens': 15,
-          'usedTokens': 1,
-          'remainingTokens': 14,
-          'periodMonth': '2026-12',
-          'resetsOn': '2027-01-01T00:00:00Z',
-        });
+        if (request.path == '/tokens/me') {
+          tokenMeCalls++;
+          return _json(200, {
+            'uid': 'uid-1',
+            'totalTokens': 15,
+            'usedTokens': 3,
+            'remainingTokens': 12,
+            'periodMonth': '2026-12',
+            'resetsOn': '2027-01-01T00:00:00Z',
+          });
+        }
+        if (request.path == '/tokens/use') tokenUseCalls++;
+        return _json(200, {});
       });
 
       cubit.selectPattern({'coverImage': 'https://example.test/lam.png'});
       cubit.selectArea({'left': 10, 'top': 10, 'right': 50, 'bottom': 50});
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
+      expect(tokenMeCalls, 1);
       expect(editService.tryOnCalls, 1);
-      expect(cubit.state.tokenBalance?.remainingTokens, 14);
+      expect(tokenUseCalls, 0);
       expect(cubit.state.currentGeneratedImage, isNotNull);
     });
 
-    test('blocks tryOnFurnitureV4 and emits limitReachedResetsOn on 403', () async {
+    test('generateAIImage blocks laminate preview when monthly limit is exhausted', () async {
       dio.httpClientAdapter = _Adapter((request) {
-        if (request.path == '/tokens/use') {
-          return _json(403, {'detail': 'Monthly token limit reached'});
-        }
+        expect(request.path, '/tokens/me');
         return _json(200, {
           'uid': 'uid-1',
           'totalTokens': 15,
@@ -316,13 +320,56 @@ void main() {
 
       expect(editService.tryOnCalls, 0);
       expect(cubit.state.limitReachedResetsOn, DateTime.utc(2027, 1, 1));
+      expect(cubit.state.currentGeneratedImage, isNull);
+    });
+
+    test('consumeApplyCredit deducts 1 token when Apply is clicked', () async {
+      dio.httpClientAdapter = _Adapter((request) {
+        expect(request.path, '/tokens/use');
+        expect(request.data, {'amount': 1, 'reason': 'apply_save'});
+        return _json(200, {
+          'uid': 'uid-1',
+          'totalTokens': 15,
+          'usedTokens': 1,
+          'remainingTokens': 14,
+          'periodMonth': '2026-12',
+          'resetsOn': '2027-01-01T00:00:00Z',
+        });
+      });
+
+      final updated = await cubit.consumeApplyCredit();
+
+      expect(updated?.remainingTokens, 14);
+      expect(cubit.state.tokenBalance?.remainingTokens, 14);
+      expect(cubit.state.limitReachedResetsOn, isNull);
+    });
+
+    test('consumeApplyCredit returns null and emits limitReachedResetsOn on 403', () async {
+      dio.httpClientAdapter = _Adapter((request) {
+        if (request.path == '/tokens/use') {
+          return _json(403, {'detail': 'Monthly token limit reached'});
+        }
+        return _json(200, {
+          'uid': 'uid-1',
+          'totalTokens': 15,
+          'usedTokens': 15,
+          'remainingTokens': 0,
+          'periodMonth': '2026-12',
+          'resetsOn': '2027-01-01T00:00:00Z',
+        });
+      });
+
+      final updated = await cubit.consumeApplyCredit();
+
+      expect(updated, isNull);
+      expect(cubit.state.limitReachedResetsOn, DateTime.utc(2027, 1, 1));
       expect(cubit.state.tokenBalance?.remainingTokens, 0);
       expect(cubit.state.errorMessage, isNull);
     });
   });
 
   group('Token UI widgets', () {
-    testWidgets('showMonthlyTokenLimitDialog formats reset date', (
+    testWidgets('showCreditUsageDialog shows warning, 100% usage, and reset date when exhausted', (
       tester,
     ) async {
       late BuildContext pageContext;
@@ -337,14 +384,22 @@ void main() {
         ),
       );
 
-      final dialogFuture = showMonthlyTokenLimitDialog(
+      final dialogFuture = showCreditUsageDialog(
         pageContext,
-        DateTime(2027, 1, 1, 12),
+        15,
+        total: 15,
+        resetsOn: DateTime(2027, 1, 1, 12),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Monthly Limit Reached'), findsOneWidget);
-      expect(find.textContaining('Resets on Jan 1.'), findsOneWidget);
+      expect(find.text('Coin Usage'), findsOneWidget);
+      expect(find.byIcon(Icons.warning_rounded), findsOneWidget);
+      expect(find.text('100%'), findsOneWidget);
+      expect(
+        find.text('Total: 15 coins | Used: 15 coins | Remaining: 0 coins'),
+        findsOneWidget,
+      );
+      expect(find.text('Resets on Jan 1'), findsOneWidget);
 
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();

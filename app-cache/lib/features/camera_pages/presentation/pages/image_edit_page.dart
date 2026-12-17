@@ -164,10 +164,26 @@ class _ImageEditPageState extends State<ImageEditPage>
     }
   }
 
+  bool get _isLimitReached =>
+      _totalCredits != null && (_usedCredits ?? 0) >= _totalCredits!;
+
   void _applyTokenBalance(TokenBalance balance) {
     _usedCredits = balance.usedTokens;
     _totalCredits = balance.totalTokens;
     _resetsOn = balance.resetsOn;
+  }
+
+  void _showCreditLimitPopup({DateTime? resetsOnOverride}) {
+    final limit = _totalCredits ?? 15;
+    final used = _usedCredits ?? limit;
+    unawaited(
+      showCreditUsageDialog(
+        context,
+        used,
+        total: _totalCredits,
+        resetsOn: resetsOnOverride ?? _resetsOn,
+      ),
+    );
   }
 
   Future<void> _loadCreditBalance() async {
@@ -175,6 +191,7 @@ class _ImageEditPageState extends State<ImageEditPage>
     final cached = tokenCubit?.state.balance;
     if (cached != null && mounted) {
       setState(() => _applyTokenBalance(cached));
+      context.read<ImageEditCubit>().setTokenBalance(cached);
     }
     try {
       final balance = tokenCubit != null
@@ -182,6 +199,7 @@ class _ImageEditPageState extends State<ImageEditPage>
           : await TokenService(ApiClient.shared.dio).getMyTokens();
       if (balance != null && mounted) {
         setState(() => _applyTokenBalance(balance));
+        context.read<ImageEditCubit>().setTokenBalance(balance);
         return;
       }
     } catch (error) {
@@ -917,9 +935,7 @@ class _ImageEditPageState extends State<ImageEditPage>
           _maybeTokenCubit()?.setBalance(state.tokenBalance!);
         }
         if (state.limitReachedResetsOn != null) {
-          unawaited(
-            showMonthlyTokenLimitDialog(context, state.limitReachedResetsOn!),
-          );
+          _showCreditLimitPopup(resetsOnOverride: state.limitReachedResetsOn);
         }
         if (state.errorMessage != null) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1091,6 +1107,11 @@ class _ImageEditPageState extends State<ImageEditPage>
                 if (_compareExpanded) {
                   _editExpanded = false;
                 } else {
+                  if (_isLimitReached) {
+                    _compareExpanded = true;
+                    _showCreditLimitPopup();
+                    return;
+                  }
                   _editExpanded = true;
                 }
               });
@@ -1122,6 +1143,10 @@ class _ImageEditPageState extends State<ImageEditPage>
                 onTap: _hasAppliedOnce
                     ? () {
                         if (isApplying) return;
+                        if (!_editExpanded && _isLimitReached) {
+                          _showCreditLimitPopup();
+                          return;
+                        }
                         setState(() {
                           _hasEditorActivity = true;
                           _editExpanded = !_editExpanded;
@@ -4149,6 +4174,10 @@ class _ImageEditPageState extends State<ImageEditPage>
             _isUploading ||
             context.read<ImageEditCubit>().state.isGenerating;
         if (isApplying) return;
+        if (_isLimitReached) {
+          _showCreditLimitPopup();
+          return;
+        }
         if (_selection == null) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -4397,8 +4426,13 @@ class _ImageEditPageState extends State<ImageEditPage>
 
     try {
       final cubit = context.read<ImageEditCubit>();
+      final updatedBalance = await cubit.consumeApplyCredit();
+      if (updatedBalance == null || !mounted) return;
+      setState(() => _applyTokenBalance(updatedBalance));
+      _maybeTokenCubit()?.setBalance(updatedBalance);
+
       var editId = const Uuid().v4();
-      final localUsed = await cubit.saveToDatabase(
+      await cubit.saveToDatabase(
         localFurnitureId: widget.imageFile.path,
         imgPath: state.currentGeneratedImage!,
         laminate: state.selectedPattern,
@@ -4407,9 +4441,6 @@ class _ImageEditPageState extends State<ImageEditPage>
         systemArea: _systemArea,
         userArea: double.tryParse(_areaController.text) ?? _systemArea,
       );
-      if (mounted && _usedCredits == null) {
-        setState(() => _usedCredits = localUsed);
-      }
 
       // Trigger comparison details API call
       if (state.selectedPattern != null) {
@@ -4701,7 +4732,8 @@ class _ImageEditPageState extends State<ImageEditPage>
                               state.currentGeneratedImage != null &&
                               _hasNewUnappliedEdit;
 
-                          final disabled = isApplying || !hasResult;
+                          final disabled =
+                              isApplying || !hasResult || _isLimitReached;
                           return ElevatedButton(
                             onPressed: disabled
                                 ? null

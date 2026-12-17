@@ -107,6 +107,46 @@ class ImageEditCubit extends Cubit<ImageEditState> {
     return DateTime.utc(now.year, now.month + 1, 1);
   }
 
+  void setTokenBalance(TokenBalance balance) {
+    emit(state.copyWith(tokenBalance: balance));
+  }
+
+  /// Deducts 1 monthly token when the user taps the Apply button.
+  ///
+  /// Returns the updated [TokenBalance] on success, or `null` when blocked by
+  /// the monthly cap (emitting [ImageEditState.limitReachedResetsOn]) or a
+  /// network/verification error.
+  Future<TokenBalance?> consumeApplyCredit() async {
+    emit(state.copyWith(clearError: true, clearLimitReached: true));
+    try {
+      final updated = await _tokenService.useTokens(
+        amount: 1,
+        reason: 'apply_save',
+      );
+      emit(state.copyWith(tokenBalance: updated));
+      return updated;
+    } on MonthlyTokenLimitException {
+      var latest = state.tokenBalance;
+      try {
+        latest = await _tokenService.getMyTokens();
+      } catch (_) {}
+      emit(
+        state.copyWith(
+          tokenBalance: latest,
+          limitReachedResetsOn: latest?.resetsOn ?? _nextUtcMonthStart(),
+        ),
+      );
+      return null;
+    } catch (_) {
+      emit(
+        state.copyWith(
+          errorMessage: 'Could not verify your monthly credits. Please try again.',
+        ),
+      );
+      return null;
+    }
+  }
+
   Future<void> generateAIImage() async {
     if (_currentBaseImage == null ||
         state.selectedPattern == null ||
@@ -123,33 +163,29 @@ class ImageEditCubit extends Cubit<ImageEditState> {
       ),
     );
 
-    TokenBalance updatedBalance;
-    try {
-      updatedBalance = await _tokenService.useTokens(
-        amount: 1,
-        reason: 'tryon_generate',
-      );
-      emit(state.copyWith(tokenBalance: updatedBalance));
-    } on MonthlyTokenLimitException {
-      var latest = state.tokenBalance;
+    TokenBalance? balance = state.tokenBalance;
+    if (balance == null) {
       try {
-        latest = await _tokenService.getMyTokens();
-      } catch (_) {}
+        balance = await _tokenService.getMyTokens();
+        emit(state.copyWith(tokenBalance: balance));
+      } catch (_) {
+        emit(
+          state.copyWith(
+            isGenerating: false,
+            isApplyLoading: false,
+            errorMessage: 'Could not verify your monthly credits. Please try again.',
+          ),
+        );
+        return;
+      }
+    }
+    if (balance.isExhausted) {
       emit(
         state.copyWith(
           isGenerating: false,
           isApplyLoading: false,
-          tokenBalance: latest,
-          limitReachedResetsOn: latest?.resetsOn ?? _nextUtcMonthStart(),
-        ),
-      );
-      return;
-    } catch (_) {
-      emit(
-        state.copyWith(
-          isGenerating: false,
-          isApplyLoading: false,
-          errorMessage: 'Could not verify your monthly credits. Please try again.',
+          tokenBalance: balance,
+          limitReachedResetsOn: balance.resetsOn,
         ),
       );
       return;
@@ -223,7 +259,7 @@ class ImageEditCubit extends Cubit<ImageEditState> {
           isGenerating: false,
           hasPatternChanged: false,
           hasAreaChanged: false,
-          tokenBalance: updatedBalance,
+          tokenBalance: state.tokenBalance,
         ),
       );
     } catch (e) {
@@ -231,7 +267,6 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         state.copyWith(
           isGenerating: false,
           isApplyLoading: false,
-          tokenBalance: updatedBalance,
           errorMessage: "Failed to generate the design. Please try again.",
         ),
       );
