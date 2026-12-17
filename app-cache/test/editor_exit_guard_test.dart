@@ -29,6 +29,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.byType(BackButton), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
     }
 
@@ -49,15 +50,16 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(find.text('Edited'), findsOneWidget);
+    expect(find.byType(BackButton), findsNothing);
 
-    await tester.tap(find.byType(BackButton));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Exit'));
     await tester.pumpAndSettle();
     expect(find.text('Home'), findsOneWidget);
 
     await openEditor();
-    await tester.tap(find.byType(BackButton));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('Home'), findsOneWidget);
   });

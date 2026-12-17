@@ -44,22 +44,7 @@ class EditorExitGuard extends StatelessWidget {
           Navigator.of(context).pop(result);
         }
       },
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          child,
-          // iOS disables the edge swipe when PopScope blocks navigation.
-          const PositionedDirectional(
-            top: 8,
-            start: 8,
-            child: Material(
-              color: Colors.black45,
-              shape: CircleBorder(),
-              child: BackButton(color: Colors.white),
-            ),
-          ),
-        ],
-      ),
+      child: child,
     );
   }
 }
