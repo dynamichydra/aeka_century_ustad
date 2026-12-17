@@ -1,5 +1,4 @@
 import 'package:century_ai/core/auth/current_user.dart';
-import 'package:century_ai/core/constants/final_save_credits.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -87,12 +86,12 @@ class EditHistoryRepository {
   static Future<int> usedCredits(String ownerId) async =>
       _usedCredits(await DbCore.database, ownerId);
 
-  /// A final edit and its debit commit together. Deleting history leaves usage intact.
+  /// A final edit and its local usage counter commit together. Monthly token
+  /// limits are enforced by the backend `/tokens/use` API before generation.
   static Future<int> saveEdit(EditHistoryData editData) async {
     final db = await DbCore.database;
     return db.transaction((txn) async {
       final used = await _usedCredits(txn, editData.ownerId);
-      if (used >= FinalSaveCredits.limit) throw const FinalSaveLimitReached();
       await txn.insert(tableName, editData.toMap());
       await txn.insert('final_save_usage', {
         'owner_id': editData.ownerId,

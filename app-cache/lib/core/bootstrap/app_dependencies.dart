@@ -5,6 +5,7 @@ import 'package:century_ai/data/repositories/tips_repository.dart';
 import 'package:century_ai/data/repositories/user_profile_repository.dart';
 import 'package:century_ai/data/repositories/upload_repository.dart';
 import 'package:century_ai/data/services/api_service.dart';
+import 'package:century_ai/data/services/token_service.dart';
 
 class AppDependencies {
   final ApiService apiService;
@@ -13,6 +14,7 @@ class AppDependencies {
   final ProductRepository productRepository;
   final TipsRepository tipsRepository;
   final UploadRepository uploadRepository;
+  final TokenService tokenService;
 
   AppDependencies._({
     required this.apiService,
@@ -21,6 +23,7 @@ class AppDependencies {
     required this.productRepository,
     required this.tipsRepository,
     required this.uploadRepository,
+    required this.tokenService,
   });
 
   factory AppDependencies.create() {
@@ -32,6 +35,7 @@ class AppDependencies {
       productRepository: ProductRepository(api),
       tipsRepository: TipsRepository(api),
       uploadRepository: UploadRepository(api),
+      tokenService: TokenService(ApiClient.shared.dio),
     );
   }
 }

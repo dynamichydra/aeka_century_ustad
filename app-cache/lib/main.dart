@@ -5,6 +5,7 @@ import 'package:century_ai/core/bootstrap/app_dependencies.dart';
 import 'package:century_ai/cubit/auth/auth_cubit.dart';
 import 'package:century_ai/cubit/products/products_cubit.dart';
 import 'package:century_ai/cubit/tips/tips_cubit.dart';
+import 'package:century_ai/cubit/tokens/token_cubit.dart';
 import 'package:century_ai/cubit/upload/upload_cubit.dart';
 import 'package:century_ai/db/db_core.dart';
 import 'package:century_ai/firebase_options.dart';
@@ -73,6 +74,7 @@ class MyApp extends StatelessWidget {
         RepositoryProvider.value(value: _deps.productRepository),
         RepositoryProvider.value(value: _deps.tipsRepository),
         RepositoryProvider.value(value: _deps.uploadRepository),
+        RepositoryProvider.value(value: _deps.tokenService),
       ],
       child: MultiBlocProvider(
         providers: [
@@ -85,22 +87,74 @@ class MyApp extends StatelessWidget {
             create: (_) => TipsCubit(_deps.tipsRepository)..loadTips(),
           ),
           BlocProvider(create: (_) => AuthCubit(_deps.authRepository)),
+          BlocProvider(create: (_) => TokenCubit(_deps.tokenService)),
           BlocProvider(
             create: (context) => UploadCubit(context.read<UploadRepository>()),
           ),
         ],
-        child: MaterialApp.router(
-          title: 'Century Decor Studio',
-          debugShowCheckedModeBanner: false,
-          themeMode: ThemeMode.light,
-          theme: TAppTheme.lightTheme,
-          darkTheme: TAppTheme.darkTheme,
-          routerConfig: router,
-          builder: buildOfflineConnectionNotice,
+        child: _TokenSyncObserver(
+          child: MaterialApp.router(
+            title: 'Century Decor Studio',
+            debugShowCheckedModeBanner: false,
+            themeMode: ThemeMode.light,
+            theme: TAppTheme.lightTheme,
+            darkTheme: TAppTheme.darkTheme,
+            routerConfig: router,
+            builder: buildOfflineConnectionNotice,
+          ),
         ),
       ),
     );
   }
+}
+
+class _TokenSyncObserver extends StatefulWidget {
+  const _TokenSyncObserver({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_TokenSyncObserver> createState() => _TokenSyncObserverState();
+}
+
+class _TokenSyncObserverState extends State<_TokenSyncObserver>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    ApiClient.shared.addListener(_onSessionChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onSessionChanged());
+  }
+
+  void _onSessionChanged() {
+    if (!mounted) return;
+    final tokens = context.read<TokenCubit>();
+    if (ApiClient.shared.user == null) {
+      if (tokens.state.balance != null) tokens.clear();
+      return;
+    }
+    if (tokens.state.balance == null && !tokens.state.isLoading) {
+      unawaited(tokens.loadBalance());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && ApiClient.shared.user != null) {
+      unawaited(context.read<TokenCubit>().loadBalance());
+    }
+  }
+
+  @override
+  void dispose() {
+    ApiClient.shared.removeListener(_onSessionChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Attach the listener inside MaterialApp's ScaffoldMessenger.

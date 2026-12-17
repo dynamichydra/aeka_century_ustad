@@ -1,3 +1,5 @@
+import 'package:century_ai/core/network/api_client.dart';
+import 'package:century_ai/data/services/token_service.dart';
 import 'package:century_ai/features/camera_pages/data/services/image_edit_service.dart';
 import 'package:century_ai/core/auth/current_user.dart';
 import 'package:flutter/material.dart';
@@ -15,9 +17,18 @@ import 'package:century_ai/db/models/edit_history_data.dart';
 import 'package:century_ai/db/repositories/selected_images_repository.dart';
 
 class ImageEditCubit extends Cubit<ImageEditState> {
-  final ImageEditService _imageEditService = ImageEditService();
+  ImageEditCubit({
+    ImageEditService? imageEditService,
+    TokenService? tokenService,
+    Future<File> Function(String url)? downloadFile,
+  }) : _imageEditService = imageEditService ?? ImageEditService(),
+       _tokenService = tokenService ?? TokenService(ApiClient.shared.dio),
+       _downloadFile = downloadFile,
+       super(const ImageEditState());
 
-  ImageEditCubit() : super(const ImageEditState());
+  final ImageEditService _imageEditService;
+  final TokenService _tokenService;
+  final Future<File> Function(String url)? _downloadFile;
 
   void initOriginalImage(
     String imagePath, {
@@ -38,6 +49,7 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         originalImageUrl: originalImageUrl,
         imageUrl: imageUrl,
         imageHistory: [imagePath],
+        tokenBalance: state.tokenBalance,
       ),
     );
   }
@@ -67,6 +79,7 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         hasPatternChanged: false,
         hasAreaChanged: false,
         imageHistory: state.imageHistory,
+        tokenBalance: state.tokenBalance,
       ),
     );
   }
@@ -89,6 +102,11 @@ class ImageEditCubit extends Cubit<ImageEditState> {
   String? get _currentBaseImage =>
       state.currentGeneratedImage ?? state.originalImage;
 
+  static DateTime _nextUtcMonthStart() {
+    final now = DateTime.now().toUtc();
+    return DateTime.utc(now.year, now.month + 1, 1);
+  }
+
   Future<void> generateAIImage() async {
     if (_currentBaseImage == null ||
         state.selectedPattern == null ||
@@ -101,21 +119,58 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         isApplyLoading: true,
         clearError: true,
         clearSuccess: true,
+        clearLimitReached: true,
       ),
     );
+
+    TokenBalance updatedBalance;
+    try {
+      updatedBalance = await _tokenService.useTokens(
+        amount: 1,
+        reason: 'tryon_generate',
+      );
+      emit(state.copyWith(tokenBalance: updatedBalance));
+    } on MonthlyTokenLimitException {
+      var latest = state.tokenBalance;
+      try {
+        latest = await _tokenService.getMyTokens();
+      } catch (_) {}
+      emit(
+        state.copyWith(
+          isGenerating: false,
+          isApplyLoading: false,
+          tokenBalance: latest,
+          limitReachedResetsOn: latest?.resetsOn ?? _nextUtcMonthStart(),
+        ),
+      );
+      return;
+    } catch (_) {
+      emit(
+        state.copyWith(
+          isGenerating: false,
+          isApplyLoading: false,
+          errorMessage: 'Could not verify your monthly credits. Please try again.',
+        ),
+      );
+      return;
+    }
 
     try {
       File roomFile;
       final String baseImageToUse = _currentBaseImage!;
       if (baseImageToUse.startsWith('http')) {
-        final dio = Dio();
-        final tempDir = await getTemporaryDirectory();
-        final tempPath = p.join(
-          tempDir.path,
-          "temp_edit_${DateTime.now().millisecondsSinceEpoch}.png",
-        );
-        await dio.download(baseImageToUse, tempPath);
-        roomFile = File(tempPath);
+        if (_downloadFile case final downloader?) {
+          roomFile = await downloader(baseImageToUse);
+        } else {
+          final dio = Dio();
+          final tempDir = await getTemporaryDirectory();
+          final tempPath = p.join(
+            tempDir.path,
+            "temp_edit_${DateTime.now().millisecondsSinceEpoch}.png",
+          );
+          await dio.download(baseImageToUse, tempPath);
+          roomFile = File(tempPath);
+        }
       } else {
         roomFile = File(baseImageToUse);
       }
@@ -123,11 +178,14 @@ class ImageEditCubit extends Cubit<ImageEditState> {
       final textureUrl = state.selectedPattern!["coverImage"]?.toString() ?? "";
       final coordinate = state.selectedArea!;
 
-
-      // Download pattern
-      final tempDir = await Directory.systemTemp.createTemp();
-      final patternFile = File('${tempDir.path}/pattern_image.png');
-      await Dio().download(textureUrl, patternFile.path);
+      final File patternFile;
+      if (_downloadFile case final downloader?) {
+        patternFile = await downloader(textureUrl);
+      } else {
+        final tempDir = await Directory.systemTemp.createTemp();
+        patternFile = File('${tempDir.path}/pattern_image.png');
+        await Dio().download(textureUrl, patternFile.path);
+      }
 
       // Call V4 API — returns the final edited image directly
       final resultFile = await _imageEditService.tryOnFurnitureV4(
@@ -162,10 +220,10 @@ class ImageEditCubit extends Cubit<ImageEditState> {
           sessionId: state.sessionId,
           selectedPattern: null,
           selectedArea: null,
-
           isGenerating: false,
           hasPatternChanged: false,
           hasAreaChanged: false,
+          tokenBalance: updatedBalance,
         ),
       );
     } catch (e) {
@@ -173,6 +231,7 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         state.copyWith(
           isGenerating: false,
           isApplyLoading: false,
+          tokenBalance: updatedBalance,
           errorMessage: "Failed to generate the design. Please try again.",
         ),
       );
@@ -246,6 +305,7 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         isGenerating: false,
         hasPatternChanged: false,
         hasAreaChanged: false,
+        tokenBalance: state.tokenBalance,
       ),
     );
   }
@@ -279,6 +339,7 @@ class ImageEditCubit extends Cubit<ImageEditState> {
         isGenerating: false,
         hasPatternChanged: false,
         hasAreaChanged: false,
+        tokenBalance: state.tokenBalance,
       ),
     );
   }

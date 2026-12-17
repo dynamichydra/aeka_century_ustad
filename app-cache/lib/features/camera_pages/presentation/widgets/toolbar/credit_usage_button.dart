@@ -2,26 +2,42 @@ import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/core/constants/final_save_credits.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:intl/intl.dart';
 
 class CreditUsageButton extends StatelessWidget {
-  const CreditUsageButton({super.key, required this.used, required this.size});
+  const CreditUsageButton({
+    super.key,
+    required this.used,
+    required this.size,
+    this.total,
+    this.resetsOn,
+  });
 
   final int? used;
+  final int? total;
+  final DateTime? resetsOn;
   final double size;
 
   @override
   Widget build(BuildContext context) {
-    const limit = FinalSaveCredits.limit;
+    final limit = (total != null && total! > 0)
+        ? total!
+        : FinalSaveCredits.limit;
     final usedCoins = used?.clamp(0, limit);
     final remaining = usedCoins == null ? null : limit - usedCoins;
     final description = remaining == null
-        ? 'Final save credits'
-        : '$remaining of $limit final save credits remaining';
+        ? 'Monthly credits'
+        : '$remaining of $limit monthly credits remaining';
 
     return Tooltip(
       message: description,
       child: ElevatedButton(
-        onPressed: () => showCreditUsageDialog(context, used),
+        onPressed: () => showCreditUsageDialog(
+          context,
+          used,
+          total: total,
+          resetsOn: resetsOn,
+        ),
         style: ElevatedButton.styleFrom(
           backgroundColor: Colors.white,
           foregroundColor: TColors.pureBlack,
@@ -89,32 +105,116 @@ class CreditUsageButton extends StatelessWidget {
   }
 }
 
-Future<void> showCreditWarningAfterApply(BuildContext context, int used) async {
-  if (!FinalSaveCredits.shouldWarn(used)) return;
+Future<void> showCreditWarningAfterApply(
+  BuildContext context,
+  int used, {
+  int? total,
+  DateTime? resetsOn,
+}) async {
+  final limit = (total != null && total > 0) ? total : FinalSaveCredits.limit;
+  if (used / limit <= 0.70) return;
   await WidgetsBinding.instance.endOfFrame;
   if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
-  await showCreditUsageDialog(context, used);
+  await showCreditUsageDialog(context, used, total: total, resetsOn: resetsOn);
 }
 
-Future<void> showCreditUsageDialog(BuildContext context, int? used) =>
-    showDialog<void>(
-      context: context,
-      barrierColor: const Color(0x4D000000),
-      builder: (_) => _CreditUsageDialog(used: used),
-    );
+Future<void> showCreditUsageDialog(
+  BuildContext context,
+  int? used, {
+  int? total,
+  DateTime? resetsOn,
+}) => showDialog<void>(
+  context: context,
+  barrierColor: const Color(0x4D000000),
+  builder: (_) =>
+      _CreditUsageDialog(used: used, total: total, resetsOn: resetsOn),
+);
+
+Future<void> showMonthlyTokenLimitDialog(
+  BuildContext context,
+  DateTime resetsOn,
+) {
+  final formattedReset = DateFormat('MMM d').format(resetsOn.toLocal());
+  return showDialog<void>(
+    context: context,
+    barrierColor: const Color(0x4D000000),
+    builder: (dialogContext) => Dialog(
+      backgroundColor: TColors.pureWhite,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+      constraints: const BoxConstraints(maxWidth: 420),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.warning_rounded,
+              color: TColors.vividRed,
+              size: 36,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Monthly Limit Reached',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: TColors.pureBlack,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'You have used all your monthly AI Try-On credits.\nResets on $formattedReset.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF444444),
+              ),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(84, 44),
+                backgroundColor: TColors.vividRed,
+                foregroundColor: TColors.pureWhite,
+                shape: const StadiumBorder(),
+                elevation: 3,
+              ),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
 
 class _CreditUsageDialog extends StatelessWidget {
-  const _CreditUsageDialog({required this.used});
+  const _CreditUsageDialog({
+    required this.used,
+    this.total,
+    this.resetsOn,
+  });
 
   final int? used;
+  final int? total;
+  final DateTime? resetsOn;
 
   @override
   Widget build(BuildContext context) {
-    const limit = FinalSaveCredits.limit;
+    final limit = (total != null && total! > 0)
+        ? total!
+        : FinalSaveCredits.limit;
     final usedCoins = used?.clamp(0, limit);
     final fraction = (usedCoins ?? 0) / limit;
     final percentage = (fraction * 100).round();
-    final showWarning = FinalSaveCredits.shouldWarn(usedCoins ?? 0);
+    final showWarning = fraction > 0.70;
     const bodyStyle = TextStyle(
       fontSize: 12,
       fontWeight: FontWeight.w600,
@@ -229,6 +329,16 @@ class _CreditUsageDialog extends StatelessWidget {
                     style: bodyStyle,
                   ),
                 ),
+                if (resetsOn != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Resets on ${DateFormat('MMM d').format(resetsOn!.toLocal())}',
+                    style: bodyStyle.copyWith(
+                      color: const Color(0xFF666666),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
               ],
               const SizedBox(height: 18),
               ElevatedButton(

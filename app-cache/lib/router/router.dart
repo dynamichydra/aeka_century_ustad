@@ -17,6 +17,7 @@ import 'package:go_router/go_router.dart';
 import 'package:century_ai/cubit/image_edit/image_edit_cubit.dart';
 import 'package:century_ai/cubit/products/products_cubit.dart';
 import 'package:century_ai/data/repositories/product_repository.dart';
+import 'package:century_ai/data/services/token_service.dart';
 
 String? sessionRedirect(ApiClient client, String path) {
   if (client.restoring) {
@@ -242,7 +243,9 @@ final GoRouter router = GoRouter(
         }
 
         return BlocProvider(
-          create: (_) => ImageEditCubit(),
+          create: (context) => ImageEditCubit(
+            tokenService: context.read<TokenService>(),
+          ),
           child: ImageEditPage(
             imageFile: imageFile,
             pickedColor: pickedColor,
@@ -288,7 +291,9 @@ final GoRouter router = GoRouter(
         }
 
         return BlocProvider(
-          create: (_) => ImageEditCubit(),
+          create: (context) => ImageEditCubit(
+            tokenService: context.read<TokenService>(),
+          ),
           child: ImageEditScrollPage(
             imageFile: imageFile,
             pickedColor: pickedColor,

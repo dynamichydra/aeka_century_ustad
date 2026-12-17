@@ -1,3 +1,4 @@
+import 'package:century_ai/data/services/token_service.dart';
 import 'package:equatable/equatable.dart';
 
 class ImageEditState extends Equatable {
@@ -22,6 +23,8 @@ class ImageEditState extends Equatable {
   final String? sessionId;
   final String? originalImageUrl;
   final String? imageUrl;
+  final TokenBalance? tokenBalance;
+  final DateTime? limitReachedResetsOn;
 
   /// Stack of image paths: [original, edit1, edit2, ...].
   /// The last element is the current image displayed.
@@ -49,6 +52,8 @@ class ImageEditState extends Equatable {
     this.originalImageUrl,
     this.imageUrl,
     this.imageHistory = const [],
+    this.tokenBalance,
+    this.limitReachedResetsOn,
   });
 
   ImageEditState copyWith({
@@ -72,8 +77,11 @@ class ImageEditState extends Equatable {
     String? originalImageUrl,
     String? imageUrl,
     List<String>? imageHistory,
+    TokenBalance? tokenBalance,
+    DateTime? limitReachedResetsOn,
     bool clearError = false,
     bool clearSuccess = false,
+    bool clearLimitReached = false,
   }) {
     return ImageEditState(
       isCompareLoading: isCompareLoading ?? this.isCompareLoading,
@@ -98,6 +106,10 @@ class ImageEditState extends Equatable {
       originalImageUrl: originalImageUrl ?? this.originalImageUrl,
       imageUrl: imageUrl ?? this.imageUrl,
       imageHistory: imageHistory ?? this.imageHistory,
+      tokenBalance: tokenBalance ?? this.tokenBalance,
+      limitReachedResetsOn: clearLimitReached
+          ? null
+          : (limitReachedResetsOn ?? this.limitReachedResetsOn),
     );
   }
 
@@ -123,5 +135,7 @@ class ImageEditState extends Equatable {
     originalImageUrl,
     imageUrl,
     imageHistory,
+    tokenBalance,
+    limitReachedResetsOn,
   ];
 }

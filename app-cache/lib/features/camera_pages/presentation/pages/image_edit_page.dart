@@ -1,5 +1,7 @@
 import 'package:century_ai/features/camera_pages/presentation/widgets/toolbar/credit_usage_button.dart';
-import 'package:century_ai/core/constants/final_save_credits.dart';
+import 'package:century_ai/core/network/api_client.dart';
+import 'package:century_ai/cubit/tokens/token_cubit.dart';
+import 'package:century_ai/data/services/token_service.dart';
 import 'dart:io';
 import 'package:century_ai/core/auth/current_user.dart';
 import 'dart:async';
@@ -151,13 +153,45 @@ class _ImageEditPageState extends State<ImageEditPage>
 
   final UserEditsService _userEditsService = UserEditsService();
   int? _usedCredits;
+  int? _totalCredits;
+  DateTime? _resetsOn;
+
+  TokenCubit? _maybeTokenCubit() {
+    try {
+      return context.read<TokenCubit>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _applyTokenBalance(TokenBalance balance) {
+    _usedCredits = balance.usedTokens;
+    _totalCredits = balance.totalTokens;
+    _resetsOn = balance.resetsOn;
+  }
 
   Future<void> _loadCreditBalance() async {
+    final tokenCubit = _maybeTokenCubit();
+    final cached = tokenCubit?.state.balance;
+    if (cached != null && mounted) {
+      setState(() => _applyTokenBalance(cached));
+    }
+    try {
+      final balance = tokenCubit != null
+          ? await tokenCubit.loadBalance()
+          : await TokenService(ApiClient.shared.dio).getMyTokens();
+      if (balance != null && mounted) {
+        setState(() => _applyTokenBalance(balance));
+        return;
+      }
+    } catch (error) {
+      debugPrint('Could not load monthly token balance: $error');
+    }
     try {
       final used = await EditHistoryRepository.usedCredits(_ownerId);
       if (mounted && _usedCredits == null) setState(() => _usedCredits = used);
     } catch (error) {
-      debugPrint('Could not load final-save balance: $error');
+      debugPrint('Could not load local credit balance: $error');
     }
   }
 
@@ -874,6 +908,18 @@ class _ImageEditPageState extends State<ImageEditPage>
           setState(() {
             _feedbackLiked = null;
           });
+        }
+        if (state.tokenBalance != null &&
+            (_usedCredits != state.tokenBalance!.usedTokens ||
+                _totalCredits != state.tokenBalance!.totalTokens ||
+                _resetsOn != state.tokenBalance!.resetsOn)) {
+          setState(() => _applyTokenBalance(state.tokenBalance!));
+          _maybeTokenCubit()?.setBalance(state.tokenBalance!);
+        }
+        if (state.limitReachedResetsOn != null) {
+          unawaited(
+            showMonthlyTokenLimitDialog(context, state.limitReachedResetsOn!),
+          );
         }
         if (state.errorMessage != null) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -4352,7 +4398,7 @@ class _ImageEditPageState extends State<ImageEditPage>
     try {
       final cubit = context.read<ImageEditCubit>();
       var editId = const Uuid().v4();
-      final used = await cubit.saveToDatabase(
+      final localUsed = await cubit.saveToDatabase(
         localFurnitureId: widget.imageFile.path,
         imgPath: state.currentGeneratedImage!,
         laminate: state.selectedPattern,
@@ -4361,7 +4407,9 @@ class _ImageEditPageState extends State<ImageEditPage>
         systemArea: _systemArea,
         userArea: double.tryParse(_areaController.text) ?? _systemArea,
       );
-      if (mounted) setState(() => _usedCredits = used);
+      if (mounted && _usedCredits == null) {
+        setState(() => _usedCredits = localUsed);
+      }
 
       // Trigger comparison details API call
       if (state.selectedPattern != null) {
@@ -4422,14 +4470,15 @@ class _ImageEditPageState extends State<ImageEditPage>
           sessionId: _sessionId,
         );
         _fetchUserEditHistory();
-        await showCreditWarningAfterApply(context, used);
+        if (_usedCredits != null) {
+          await showCreditWarningAfterApply(
+            context,
+            _usedCredits!,
+            total: _totalCredits,
+            resetsOn: _resetsOn,
+          );
+        }
       }
-    } on FinalSaveLimitReached {
-      if (!mounted) return;
-      setState(() => _usedCredits = FinalSaveCredits.limit);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('You have used all your final save credits.')),
-      );
     } catch (error) {
       debugPrint('Final save failed: $error');
       if (mounted) {
@@ -4652,9 +4701,7 @@ class _ImageEditPageState extends State<ImageEditPage>
                               state.currentGeneratedImage != null &&
                               _hasNewUnappliedEdit;
 
-                          final disabled = isApplying ||
-                              !hasResult ||
-                              (_usedCredits ?? 0) >= FinalSaveCredits.limit;
+                          final disabled = isApplying || !hasResult;
                           return ElevatedButton(
                             onPressed: disabled
                                 ? null
@@ -4688,7 +4735,12 @@ class _ImageEditPageState extends State<ImageEditPage>
                       ),
                     ),
                   ),
-                  CreditUsageButton(used: _usedCredits, size: buttonHeight),
+                  CreditUsageButton(
+                    used: _usedCredits,
+                    total: _totalCredits,
+                    resetsOn: _resetsOn,
+                    size: buttonHeight,
+                  ),
                 ],
               ),
             ),
