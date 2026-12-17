@@ -47,7 +47,7 @@ void main() {
     );
   });
 
-  testWidgets('each successive debit can display its updated usage', (
+  testWidgets('Apply shows usage only above 70%', (
     tester,
   ) async {
     const limit = FinalSaveCredits.limit;
@@ -64,7 +64,13 @@ void main() {
     );
 
     for (var used = 1; used <= limit; used++) {
-      final dismissed = showCreditUsageDialog(page, used);
+      final dismissed = showCreditWarningAfterApply(page, used);
+      await tester.pump();
+      if (used / limit <= 0.70) {
+        expect(find.byType(Dialog), findsNothing);
+        await dismissed;
+        continue;
+      }
       await tester.pumpAndSettle();
       expect(
         find.text(
@@ -73,10 +79,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.byIcon(Icons.warning_rounded),
-        used / limit > 0.70 ? findsOneWidget : findsNothing,
-      );
+      expect(find.byIcon(Icons.warning_rounded), findsOneWidget);
       expect(find.text('${(100 * used / limit).round()}%'), findsOneWidget);
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();

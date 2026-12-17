@@ -39,7 +39,8 @@ class _LoginPageState extends State<LoginPage> {
       TLoaders.errorSnackBar(
         context: context,
         title: 'Accept terms to continue',
-        message: 'Please accept the terms and conditions before requesting an OTP.',
+        message:
+            'Please accept the terms and conditions before requesting an OTP.',
       );
       return;
     }
@@ -106,6 +107,20 @@ class _LoginPageState extends State<LoginPage> {
           accepted: _acceptedTerms,
           onChanged: (accepted) => setState(() => _acceptedTerms = accepted),
           onOpenTerms: _openTerms,
+        ),
+        belowButton: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            TextButton(
+              onPressed: () => context.push(AppRoutes.loginLimitPreview),
+              child: const Text('Login limit reached'),
+            ),
+            TextButton(
+              onPressed: () => context.push(AppRoutes.noAccountPreview),
+              child: const Text('No account found'),
+            ),
+          ],
         ),
       ),
     );

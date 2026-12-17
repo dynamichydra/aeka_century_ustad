@@ -89,6 +89,13 @@ class CreditUsageButton extends StatelessWidget {
   }
 }
 
+Future<void> showCreditWarningAfterApply(BuildContext context, int used) async {
+  if (!FinalSaveCredits.shouldWarn(used)) return;
+  await WidgetsBinding.instance.endOfFrame;
+  if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
+  await showCreditUsageDialog(context, used);
+}
+
 Future<void> showCreditUsageDialog(BuildContext context, int? used) =>
     showDialog<void>(
       context: context,
@@ -107,7 +114,7 @@ class _CreditUsageDialog extends StatelessWidget {
     final usedCoins = used?.clamp(0, limit);
     final fraction = (usedCoins ?? 0) / limit;
     final percentage = (fraction * 100).round();
-    final showWarning = fraction > 0.70;
+    final showWarning = FinalSaveCredits.shouldWarn(usedCoins ?? 0);
     const bodyStyle = TextStyle(
       fontSize: 12,
       fontWeight: FontWeight.w600,

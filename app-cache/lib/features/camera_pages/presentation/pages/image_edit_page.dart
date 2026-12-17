@@ -32,6 +32,7 @@ import 'package:century_ai/features/camera_pages/models/selection_models.dart';
 import 'package:century_ai/features/camera_pages/services/coordinate_mapper.dart';
 import 'package:century_ai/features/camera_pages/services/measurement_service.dart';
 import 'package:century_ai/features/camera_pages/controllers/history_controller.dart';
+import 'package:century_ai/features/camera_pages/presentation/widgets/editor_exit_guard.dart';
 import 'package:century_ai/features/camera_pages/controllers/texture_controller.dart';
 import 'package:century_ai/features/camera_pages/controllers/selection_controller.dart';
 import 'package:century_ai/features/camera_pages/controllers/zoom_controller.dart';
@@ -137,6 +138,12 @@ class _ImageEditPageState extends State<ImageEditPage>
   bool _compareExpanded = false;
   bool _editExpanded = true;
   bool _hasAppliedOnce = false;
+  bool _hasEditorActivity = false;
+
+  void _recordEditorActivity() {
+    if (!_hasEditorActivity) setState(() => _hasEditorActivity = true);
+  }
+
   bool _hasNewUnappliedEdit =
       false; // Tracks if a new AI generation is available but not yet finalized
   final ValueNotifier<List<int>> _selectedIndicesNotifier = ValueNotifier([]);
@@ -435,6 +442,7 @@ class _ImageEditPageState extends State<ImageEditPage>
     final double vpW = MediaQuery.of(context).size.width;
     final double vpH = MediaQuery.of(context).size.height * 0.40;
     setState(() {
+      _hasEditorActivity = true;
       _transformationController.value = ZoomController.calculateZoomIn(
         currentMatrix: _transformationController.value,
         minZoomLimit: _currentMinZoomLimit,
@@ -452,6 +460,7 @@ class _ImageEditPageState extends State<ImageEditPage>
     final double vpW = MediaQuery.of(context).size.width;
     final double vpH = MediaQuery.of(context).size.height * 0.40;
     setState(() {
+      _hasEditorActivity = true;
       _transformationController.value = ZoomController.calculateZoomOut(
         currentMatrix: _transformationController.value,
         minZoomLimit: _currentMinZoomLimit,
@@ -466,6 +475,7 @@ class _ImageEditPageState extends State<ImageEditPage>
   }
 
   void _toggleSelection(int index) {
+    _recordEditorActivity();
     final currentSelected = List<int>.from(_selectedIndicesNotifier.value);
     if (currentSelected.contains(index)) {
       if (currentSelected.length > 1) {
@@ -918,90 +928,97 @@ class _ImageEditPageState extends State<ImageEditPage>
         drawer: const HomeDrawer(),
         backgroundColor: const Color(0xFFF8F8F8),
         body: SafeArea(
-          child: BlocBuilder<ImageEditCubit, ImageEditState>(
-            builder: (context, state) {
-              return Stack(
-                children: [
-                  Column(
-                    children: [
-                      SizedBox(
-                        height: MediaQuery.of(context).size.height * 0.40,
-                        child: ValueListenableBuilder<List<int>>(
-                          valueListenable: _selectedIndicesNotifier,
-                          builder: (context, selectedIndices, child) {
-                            return _compareExpanded
-                                ? _buildTopComparisonSection(selectedIndices)
-                                : RepaintBoundary(
-                                    child: _buildImageOverlaySection(state),
-                                  );
-                          },
-                        ),
-                      ),
-
-                      // Collapsible Headers & Content (Accordion Style)
-                      Expanded(
-                        child: Container(
-                          color: Colors.white,
-                          child: Stack(
-                            children: [
-                              Positioned.fill(
-                                child: Padding(
-                                  padding: const EdgeInsets.only(bottom: 0),
-                                  child: _buildCollapsibleHeaders(),
-                                ),
-                              ),
-                              // Fixed Bottom Bar Area (Edit Mode)
-                              if (_editExpanded)
-                                Positioned(
-                                  bottom: 0,
-                                  left: 0,
-                                  right: 0,
-                                  child: _buildBottomBarFixed(),
-                                ),
-                              // Fixed Bottom Bar Area (Compare Mode)
-                              if (_compareExpanded)
-                                Positioned(
-                                  bottom: 0,
-                                  left: 0,
-                                  right: 0,
-                                  child: _buildBottomBarFixed2(),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  // ── Full-screen upload overlay ─────────────────────────────
-                  if (_isUploading)
-                    Positioned.fill(
-                      child: Container(
-                        color: Colors.black.withOpacity(0.45),
-                        child: const Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox(
-                                width: 52,
-                                height: 52,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 3.5,
-                                  color: TColors.primary,
-                                ),
-                              ),
-                              SizedBox(height: 18),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
+          child: EditorExitGuard(
+            hasActivity: _hasEditorActivity,
+            child: _buildEditor(),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildEditor() {
+    return BlocBuilder<ImageEditCubit, ImageEditState>(
+      builder: (context, state) {
+        return Stack(
+          children: [
+            Column(
+              children: [
+                SizedBox(
+                  height: MediaQuery.of(context).size.height * 0.40,
+                  child: ValueListenableBuilder<List<int>>(
+                    valueListenable: _selectedIndicesNotifier,
+                    builder: (context, selectedIndices, child) {
+                      return _compareExpanded
+                          ? _buildTopComparisonSection(selectedIndices)
+                          : RepaintBoundary(
+                              child: _buildImageOverlaySection(state),
+                            );
+                    },
+                  ),
+                ),
+
+                // Collapsible Headers & Content (Accordion Style)
+                Expanded(
+                  child: Container(
+                    color: Colors.white,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 0),
+                            child: _buildCollapsibleHeaders(),
+                          ),
+                        ),
+                        // Fixed Bottom Bar Area (Edit Mode)
+                        if (_editExpanded)
+                          Positioned(
+                            bottom: 0,
+                            left: 0,
+                            right: 0,
+                            child: _buildBottomBarFixed(),
+                          ),
+                        // Fixed Bottom Bar Area (Compare Mode)
+                        if (_compareExpanded)
+                          Positioned(
+                            bottom: 0,
+                            left: 0,
+                            right: 0,
+                            child: _buildBottomBarFixed2(),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            // ── Full-screen upload overlay ─────────────────────────────
+            if (_isUploading)
+              Positioned.fill(
+                child: Container(
+                  color: Colors.black.withOpacity(0.45),
+                  child: const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 52,
+                          height: 52,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3.5,
+                            color: TColors.primary,
+                          ),
+                        ),
+                        SizedBox(height: 18),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -1023,6 +1040,7 @@ class _ImageEditPageState extends State<ImageEditPage>
                   context.read<ImageEditCubit>().state.isGenerating;
               if (isApplying) return;
               setState(() {
+                _hasEditorActivity = true;
                 _compareExpanded = !_compareExpanded;
                 if (_compareExpanded) {
                   _editExpanded = false;
@@ -1059,6 +1077,7 @@ class _ImageEditPageState extends State<ImageEditPage>
                     ? () {
                         if (isApplying) return;
                         setState(() {
+                          _hasEditorActivity = true;
                           _editExpanded = !_editExpanded;
                           if (_editExpanded) _compareExpanded = false;
                         });
@@ -1183,6 +1202,7 @@ class _ImageEditPageState extends State<ImageEditPage>
                                     ? null
                                     : true;
                                 setState(() {
+                                  _hasEditorActivity = true;
                                   _feedbackLiked = newVal;
                                 });
                                 if (newVal == true) {
@@ -1244,6 +1264,7 @@ class _ImageEditPageState extends State<ImageEditPage>
                                     ? null
                                     : false;
                                 setState(() {
+                                  _hasEditorActivity = true;
                                   _feedbackLiked = newVal;
                                 });
                                 if (newVal == false) {
@@ -2093,6 +2114,7 @@ class _ImageEditPageState extends State<ImageEditPage>
                 _activePointers[event.pointer] = event.position;
 
                 if (oldPos != null && oldPos != event.position) {
+                  _recordEditorActivity();
                   final viewSize = Size(
                     MediaQuery.of(context).size.width,
                     MediaQuery.of(context).size.height * 0.40,
@@ -2508,6 +2530,7 @@ class _ImageEditPageState extends State<ImageEditPage>
                 );
 
                 setState(() {
+                  _hasEditorActivity = true;
                   _customWidthInches = newW;
                   _customHeightInches = newH;
                   _systemArea = systemVal;
@@ -2811,7 +2834,10 @@ class _ImageEditPageState extends State<ImageEditPage>
             bottom: 24,
             left: 16,
             child: GestureDetector(
-              onTap: () => _showFullImagePopup(context),
+              onTap: () {
+                _recordEditorActivity();
+                _showFullImagePopup(context);
+              },
               child: Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
@@ -2846,6 +2872,7 @@ class _ImageEditPageState extends State<ImageEditPage>
 
   Future<void> _handleUndo(ImageEditState state) async {
     setState(() {
+      _hasEditorActivity = true;
       _feedbackLiked = null;
     });
     if (state.generatedHistory.isNotEmpty) {
@@ -2984,6 +3011,7 @@ class _ImageEditPageState extends State<ImageEditPage>
       ),
       child: TextField(
         controller: _searchController,
+        onChanged: (_) => _recordEditorActivity(),
         style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w100),
         onSubmitted: (value) {
           if (value.trim().isNotEmpty) {
@@ -3085,6 +3113,7 @@ class _ImageEditPageState extends State<ImageEditPage>
             },
           );
           if (picked != null) {
+            _recordEditorActivity();
             final hex =
                 '#${picked.value.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
             setState(() {
@@ -3131,6 +3160,7 @@ class _ImageEditPageState extends State<ImageEditPage>
         setState(() {
           _selectedCategory = null;
           _selectedSubCategory = null;
+          _hasEditorActivity = true;
           _selectedColor = colorData;
         });
         _fetchTexturesByColor();
@@ -3176,6 +3206,7 @@ class _ImageEditPageState extends State<ImageEditPage>
         _buildChipRow(categoriesRow1, _selectedCategory, (val) {
           setState(() {
             if (_selectedCategory != val) {
+              _hasEditorActivity = true;
               _selectedCategory = val;
               _selectedSubCategory = "All";
               _fetchSubCategoriesFor(val);
@@ -3188,6 +3219,7 @@ class _ImageEditPageState extends State<ImageEditPage>
           _buildSubCategoryMenu(categoriesRow2, _selectedSubCategory, (val) {
             setState(() {
               if (_selectedSubCategory != val) {
+                _hasEditorActivity = true;
                 _selectedSubCategory = val;
                 _fetchTextures();
               }
@@ -3941,6 +3973,7 @@ class _ImageEditPageState extends State<ImageEditPage>
 
                                     // Apply the laminate with calculated area and updated dimensions
                                     setState(() {
+                                      _hasEditorActivity = true;
                                       _selectedTexture = textureWithSheets;
                                       _customWidthInches = finalWidthInches.toDouble();
                                       _customHeightInches = finalHeightInches.toDouble();
@@ -4028,6 +4061,7 @@ class _ImageEditPageState extends State<ImageEditPage>
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
+                  _recordEditorActivity();
                   _showTextureDetailPopup(
                     context,
                     Map<String, dynamic>.from(texture as Map),
@@ -4388,9 +4422,7 @@ class _ImageEditPageState extends State<ImageEditPage>
           sessionId: _sessionId,
         );
         _fetchUserEditHistory();
-        await WidgetsBinding.instance.endOfFrame;
-        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-        await showCreditUsageDialog(context, used);
+        await showCreditWarningAfterApply(context, used);
       }
     } on FinalSaveLimitReached {
       if (!mounted) return;
@@ -4622,7 +4654,7 @@ class _ImageEditPageState extends State<ImageEditPage>
 
                           final disabled = isApplying ||
                               !hasResult ||
-                              _usedCredits == FinalSaveCredits.limit;
+                              (_usedCredits ?? 0) >= FinalSaveCredits.limit;
                           return ElevatedButton(
                             onPressed: disabled
                                 ? null

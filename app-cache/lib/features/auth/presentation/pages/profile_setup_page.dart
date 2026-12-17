@@ -741,7 +741,7 @@ class _DeleteAccountVerificationSheetState
                   ? 'Verify your phone number'
                   : 'Are you sure you want to delete your account?',
               style: const TextStyle(
-                fontSize: 20,
+                fontSize: 16,
                 fontWeight: FontWeight.w700,
                 color: TColors.pureBlack,
               ),
@@ -753,8 +753,8 @@ class _DeleteAccountVerificationSheetState
                   : 'Your account and profile data will be permanently deleted. '
                         'Enter your registered mobile number to proceed.',
               style: const TextStyle(
-                fontSize: 15,
-                height: 1.45,
+                fontSize: 13,
+                height: 1.4,
                 color: Color(0xFF777777),
               ),
             ),
@@ -768,6 +768,7 @@ class _DeleteAccountVerificationSheetState
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: const InputDecoration(
                   labelText: 'Enter OTP',
+                  labelStyle: TextStyle(fontSize: 13),
                   border: UnderlineInputBorder(),
                 ),
               )
@@ -781,6 +782,7 @@ class _DeleteAccountVerificationSheetState
                 decoration: const InputDecoration(
                   prefixText: '+91  ',
                   labelText: 'Registered mobile number',
+                  labelStyle: TextStyle(fontSize: 13),
                   border: UnderlineInputBorder(),
                 ),
               ),
@@ -788,7 +790,7 @@ class _DeleteAccountVerificationSheetState
               const SizedBox(height: 8),
               Text(
                 _errorMessage!,
-                style: const TextStyle(color: TColors.vividRed),
+                style: const TextStyle(color: TColors.vividRed, fontSize: 12),
               ),
             ],
             const SizedBox(height: 16),
@@ -800,7 +802,7 @@ class _DeleteAccountVerificationSheetState
                   : _requestCode,
               style: FilledButton.styleFrom(
                 backgroundColor: TColors.vividRed,
-                padding: const EdgeInsets.symmetric(vertical: 14),
+                padding: const EdgeInsets.symmetric(vertical: 12),
               ),
               child: _sendingCode
                   ? const SizedBox(
@@ -811,7 +813,10 @@ class _DeleteAccountVerificationSheetState
                         color: TColors.pureWhite,
                       ),
                     )
-                  : Text(_otpStep ? 'Verify and delete' : 'Continue'),
+                  : Text(
+                      _otpStep ? 'Verify and delete' : 'Continue',
+                      style: const TextStyle(fontSize: 14),
+                    ),
             ),
           ],
         ),
