@@ -1,4 +1,5 @@
 import 'package:century_ai/core/auth/current_user.dart';
+import 'package:century_ai/features/camera_pages/data/models/edit_record.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -18,6 +19,7 @@ class EditHistoryRepository {
       id TEXT PRIMARY KEY,
       furniture_id TEXT NOT NULL,
       session_id TEXT NOT NULL,
+      server_edit_id TEXT,
       original_image_path TEXT NOT NULL,
       edited_image_path TEXT NOT NULL,
       edited_at TEXT NOT NULL,
@@ -38,6 +40,7 @@ class EditHistoryRepository {
   static Future<void> initializeTable() async {
     _docsPath = (await getApplicationDocumentsDirectory()).path;
     await DbCore.ensureTable(tableName, _createTableScript, const {
+      'server_edit_id': 'TEXT',
       'parent_edit_id': 'TEXT',
       'system_area': 'REAL',
       'user_area': 'REAL',
@@ -101,18 +104,134 @@ class EditHistoryRepository {
     });
   }
 
-  /// Adopt a new server ID only when it does not belong to an earlier Apply.
-  static Future<String> linkServerEdit(String localId, String serverId) async {
+  /// Adopt a new server ID and sync server-returned metadata (including cumulative laminates).
+  static Future<String> linkServerEdit(
+    String localId,
+    String serverId, {
+    EditRecord? serverRecord,
+  }) async {
     final owner = CurrentUser.ownerId;
     final db = await DbCore.database;
+    final values = <String, dynamic>{
+      'id': serverId,
+      'session_id': serverId,
+      'server_edit_id': serverId,
+    };
+    if (serverRecord != null) {
+      if (serverRecord.usedLaminatesJson != null &&
+          serverRecord.usedLaminatesJson!.isNotEmpty) {
+        values['used_laminates'] = serverRecord.usedLaminatesJson;
+      }
+      if (serverRecord.parentEditId != null &&
+          serverRecord.parentEditId!.isNotEmpty) {
+        values['parent_edit_id'] = serverRecord.parentEditId;
+      }
+      if (serverRecord.laminateName != null &&
+          serverRecord.laminateName!.isNotEmpty) {
+        values['laminate_name'] = serverRecord.laminateName;
+      }
+      if (serverRecord.laminateSku != null &&
+          serverRecord.laminateSku!.isNotEmpty) {
+        values['laminate_sku'] = serverRecord.laminateSku;
+      }
+      if (serverRecord.systemArea != null) {
+        values['system_area'] = serverRecord.systemArea;
+      }
+      if (serverRecord.userArea != null) {
+        values['user_area'] = serverRecord.userArea;
+      }
+    }
+
     final changed = await db.update(
       tableName,
-      {'id': serverId, 'session_id': serverId},
+      values,
       where: 'owner_id = ? AND id = ?',
       whereArgs: [owner, localId],
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
-    return changed == 1 ? serverId : localId;
+    if (changed == 1) {
+      await db.update(
+        tableName,
+        {'parent_edit_id': serverId},
+        where: 'owner_id = ? AND parent_edit_id = ?',
+        whereArgs: [owner, localId],
+      );
+      return serverId;
+    }
+    return localId;
+  }
+
+  /// Hydrate/upsert server [EditRecord] rows into local SQLite without incrementing apply credits.
+  /// Preserves existing local file paths when they still exist on disk.
+  static Future<void> upsertServerEdits(
+    List<EditRecord> records, {
+    String? ownerId,
+  }) async {
+    if (records.isEmpty) return;
+    final owner = ownerId ?? CurrentUser.ownerId;
+    final db = await DbCore.database;
+
+    await db.transaction((txn) async {
+      for (final record in records) {
+        if (record.id.isEmpty) continue;
+        final existingRows = await txn.query(
+          tableName,
+          where: 'owner_id = ? AND (id = ? OR server_edit_id = ?)',
+          whereArgs: [owner, record.id, record.id],
+          limit: 1,
+        );
+
+        if (existingRows.isEmpty) {
+          final data = record.toEditHistoryData(ownerId: owner);
+          await txn.insert(
+            tableName,
+            data.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } else {
+          final existing = _fromRow(existingRows.first);
+          final localOriginalExists =
+              !existing.originalImagePath.startsWith('http') &&
+              existing.originalImagePath.isNotEmpty &&
+              File(existing.originalImagePath).existsSync();
+          final localEditedExists =
+              !existing.editedImagePath.startsWith('http') &&
+              existing.editedImagePath.isNotEmpty &&
+              File(existing.editedImagePath).existsSync();
+
+          final data = record.toEditHistoryData(
+            ownerId: owner,
+            localOriginalPath: localOriginalExists
+                ? existing.originalImagePath
+                : null,
+            localEditedPath: localEditedExists
+                ? existing.editedImagePath
+                : null,
+          );
+
+          final updates = <String, dynamic>{
+            'server_edit_id': record.id,
+            'session_id': record.id,
+            'original_image_path': data.originalImagePath,
+            'edited_image_path': data.editedImagePath,
+            if (data.parentEditId != null) 'parent_edit_id': data.parentEditId,
+            if (data.laminateName != null) 'laminate_name': data.laminateName,
+            if (data.laminateSku != null) 'laminate_sku': data.laminateSku,
+            if (data.systemArea != null) 'system_area': data.systemArea,
+            if (data.userArea != null) 'user_area': data.userArea,
+            if (data.usedLaminates != null && data.usedLaminates!.isNotEmpty)
+              'used_laminates': data.usedLaminates,
+          };
+
+          await txn.update(
+            tableName,
+            updates,
+            where: 'owner_id = ? AND id = ?',
+            whereArgs: [owner, existing.id],
+          );
+        }
+      }
+    });
   }
 
   /// Retrieve all edits for a specific furniture ID
@@ -173,11 +292,18 @@ class EditHistoryRepository {
           final decoded = jsonDecode(record.usedLaminates!);
           if (decoded is List) {
             for (final lam in decoded) {
-              if (lam is Map<String, dynamic>) {
-                final lamId = lam['id'];
-                if (!seenIds.contains(lamId)) {
-                  seenIds.add(lamId);
-                  allLaminates.add(lam);
+              if (lam is Map) {
+                final normalized = EditRecord.normalizeLaminateEntry(
+                  Map<String, dynamic>.from(lam),
+                );
+                final lamKey = normalized['id']?.toString().isNotEmpty == true
+                    ? normalized['id'].toString()
+                    : (normalized['sku']?.toString().isNotEmpty == true
+                          ? normalized['sku'].toString()
+                          : normalized['name']?.toString() ??
+                              normalized.toString());
+                if (seenIds.add(lamKey)) {
+                  allLaminates.add(normalized);
                 }
               }
             }

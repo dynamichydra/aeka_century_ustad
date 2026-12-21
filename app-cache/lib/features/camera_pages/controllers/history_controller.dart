@@ -36,22 +36,38 @@ class HistoryController {
       if (merged.containsKey(key)) continue;
 
       var record = local;
-      // Fall back to the server copy only if this phone lost the image file
-      // (e.g. an old edit saved in a temp folder the OS has cleared).
+      // Fall back to the server copy if this phone lost the image file or
+      // if the server holds richer cumulative metadata.
       final net = networkById[local.id];
       final path = local.editedImageUrl;
-      if (net != null && !path.startsWith('http') && !File(path).existsSync()) {
+      final missingLocalFile =
+          path.isEmpty || (!path.startsWith('http') && !File(path).existsSync());
+      if (net != null) {
+        final effectiveLaminatesJson =
+            (net.usedLaminatesList.isNotEmpty &&
+                (local.usedLaminatesList.isEmpty ||
+                    net.usedLaminatesList.length >= local.usedLaminatesList.length))
+            ? net.usedLaminatesJson
+            : local.usedLaminatesJson;
         record = EditRecord(
           id: local.id,
-          originalImageUrl: local.originalImageUrl,
-          editedImageUrl: net.editedImageUrl,
-          ownerId: local.ownerId,
-          furnitureId: local.furnitureId,
+          originalImageUrl: missingLocalFile
+              ? net.originalImageUrl
+              : local.originalImageUrl,
+          editedImageUrl: missingLocalFile
+              ? net.editedImageUrl
+              : local.editedImageUrl,
+          ownerId: local.ownerId.isNotEmpty ? local.ownerId : net.ownerId,
+          furnitureId: local.furnitureId.isNotEmpty
+              ? local.furnitureId
+              : net.furnitureId,
           createdAt: local.createdAt,
-          laminateName: local.laminateName,
-          usedLaminatesJson: local.usedLaminatesJson,
-          systemArea: local.systemArea,
-          userArea: local.userArea,
+          parentEditId: local.parentEditId ?? net.parentEditId,
+          laminateName: local.laminateName ?? net.laminateName,
+          laminateSku: local.laminateSku ?? net.laminateSku,
+          usedLaminatesJson: effectiveLaminatesJson,
+          systemArea: local.systemArea ?? net.systemArea,
+          userArea: local.userArea ?? net.userArea,
         );
       }
 

@@ -722,10 +722,18 @@ class _ImageFinalizePageState extends State<ImageFinalizePage> {
 
   UserProfileData? get _cardProfile => LocalUserProfileRepository.current.value;
 
+  User? get _safeFirebaseUser {
+    try {
+      return FirebaseAuth.instance.currentUser;
+    } catch (_) {
+      return null;
+    }
+  }
+
   String _cardUserName() {
     final profile = _cardProfile;
     final name = profile == null
-        ? (FirebaseAuth.instance.currentUser?.displayName ?? '')
+        ? (_safeFirebaseUser?.displayName ?? '')
         : '${profile.firstName} ${profile.lastName}';
     return name.trim().isEmpty ? 'Century Decor Studio' : name.trim();
   }
@@ -737,8 +745,7 @@ class _ImageFinalizePageState extends State<ImageFinalizePage> {
 
   /// "+917718498921" → "+91 7718498921".
   String _cardPhone() {
-    final phone =
-        _cardProfile?.phoneNumber ?? FirebaseAuth.instance.currentUser?.phoneNumber;
+    final phone = _cardProfile?.phoneNumber ?? _safeFirebaseUser?.phoneNumber;
     if (phone == null || phone.isEmpty) return '—';
     return phone.startsWith('+91') && phone.length == 13
         ? '+91 ${phone.substring(3)}'

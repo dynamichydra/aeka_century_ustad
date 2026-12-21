@@ -614,32 +614,53 @@ class _ImageEditPageState extends State<ImageEditPage>
   Future<void> _fetchUserEditHistory() async {
     if (CurrentUser.ownerId != _ownerId) return;
     try {
-      // 1. Fetch from Network
-      final allEdits = widget.image_id == null
-          ? <EditRecord>[]
-          : await _userEditsService.getEdits(furnitureId: widget.image_id);
-      final filteredNetwork = allEdits
-          .where((e) => e.furnitureId == widget.image_id)
-          .toList();
+      // 1. Fetch from Network and hydrate local SQLite for cross-device / reinstall recovery.
+      List<EditRecord> filteredNetwork = [];
+      if (widget.image_id != null && widget.image_id!.isNotEmpty) {
+        try {
+          final allEdits = await _userEditsService.getEdits(
+            furnitureId: widget.image_id,
+          );
+          filteredNetwork = allEdits
+              .where(
+                (e) =>
+                    e.furnitureId.isEmpty || e.furnitureId == widget.image_id,
+              )
+              .toList();
+          if (filteredNetwork.isNotEmpty && CurrentUser.ownerId == _ownerId) {
+            await EditHistoryRepository.upsertServerEdits(
+              filteredNetwork,
+              ownerId: _ownerId,
+            );
+          }
+        } catch (netError) {
+          debugPrint("Network edit history fetch failed: $netError");
+        }
+      }
 
       if (!mounted || CurrentUser.ownerId != _ownerId) return;
       final localEdits = await EditHistoryRepository.getEditsByFurnitureId(
         widget.image_id ?? widget.imageFile.path,
       );
 
-      // 3. Convert local to EditRecord (Use SQLite's session_id as the primary identifier if synchronized, fallback to local UUID)
+      // 3. Convert local to EditRecord (Prefer serverEditId -> sessionId -> local UUID)
       final convertedLocal = localEdits
           .map(
             (e) => EditRecord(
-              id: (e.sessionId.isNotEmpty && e.sessionId != 'default_session')
-                  ? e.sessionId
-                  : e.id,
+              id: (e.serverEditId != null && e.serverEditId!.isNotEmpty)
+                  ? e.serverEditId!
+                  : ((e.sessionId.isNotEmpty &&
+                          e.sessionId != 'default_session')
+                      ? e.sessionId
+                      : e.id),
               originalImageUrl: e.originalImagePath,
               editedImageUrl: e.editedImagePath,
               ownerId: e.ownerId,
               furnitureId: e.furnitureId,
               createdAt: e.editedAt,
+              parentEditId: e.parentEditId,
               laminateName: e.laminateName,
+              laminateSku: e.laminateSku,
               usedLaminatesJson: e.usedLaminates,
               systemArea: e.systemArea,
               userArea: e.userArea,
@@ -1107,11 +1128,6 @@ class _ImageEditPageState extends State<ImageEditPage>
                 if (_compareExpanded) {
                   _editExpanded = false;
                 } else {
-                  if (_isLimitReached) {
-                    _compareExpanded = true;
-                    _showCreditLimitPopup();
-                    return;
-                  }
                   _editExpanded = true;
                 }
               });
@@ -1143,10 +1159,6 @@ class _ImageEditPageState extends State<ImageEditPage>
                 onTap: _hasAppliedOnce
                     ? () {
                         if (isApplying) return;
-                        if (!_editExpanded && _isLimitReached) {
-                          _showCreditLimitPopup();
-                          return;
-                        }
                         setState(() {
                           _hasEditorActivity = true;
                           _editExpanded = !_editExpanded;
@@ -1747,32 +1759,10 @@ class _ImageEditPageState extends State<ImageEditPage>
           onRemove: () => _toggleSelection(index),
           onSelect: () async {
             final record = _userEdits[index];
-            List<Map<String, dynamic>> usedLaminates = [];
-            try {
-              usedLaminates =
-                  await EditHistoryRepository.getCumulativeLaminates(record.id);
-            } catch (e) {
-              debugPrint('getCumulativeLaminates error: $e');
-            }
-
-            if (usedLaminates.isEmpty) {
-              final cubit = context.read<ImageEditCubit>();
-              for (var item in cubit.state.generatedHistory) {
-                if (item['laminate'] != null) {
-                  final lam = item['laminate'] as Map<String, dynamic>;
-                  if (!usedLaminates.any((e) => e['id'] == lam['id'])) {
-                    usedLaminates.add(lam);
-                  }
-                }
-                if (item['generated'] == imgPath) break;
-              }
-              if (usedLaminates.isEmpty) {
-                usedLaminates.addAll(record.usedLaminatesList);
-              }
-              if (usedLaminates.isEmpty && _selectedTexture != null) {
-                usedLaminates.add(_selectedTexture!);
-              }
-            }
+            final usedLaminates = await _resolveUsedLaminatesForRecord(
+              record,
+              imgPath: imgPath,
+            );
 
             if (context.mounted) {
               context.push(
@@ -2962,12 +2952,32 @@ class _ImageEditPageState extends State<ImageEditPage>
       });
     } else if (_parentEditId != null) {
       try {
+        final deletingId = _parentEditId!;
         final parentRecord = await EditHistoryRepository.getEditById(
-          _parentEditId!,
+          deletingId,
         );
-        if (parentRecord != null) {
-          await EditHistoryRepository.deleteEdit(_parentEditId!);
+        final serverIdToDelete =
+            (parentRecord?.serverEditId != null &&
+                parentRecord!.serverEditId!.isNotEmpty)
+            ? parentRecord.serverEditId
+            : (_userEdits.any(
+                    (e) =>
+                        e.id == deletingId &&
+                        e.editedImageUrl.startsWith('http'),
+                  )
+                  ? deletingId
+                  : null);
 
+        await EditHistoryRepository.deleteEdit(deletingId);
+        if (serverIdToDelete != null) {
+          try {
+            await _userEditsService.deleteEdit(serverIdToDelete);
+          } catch (delErr) {
+            debugPrint('Server delete failed: $delErr');
+          }
+        }
+
+        if (parentRecord != null) {
           setState(() {
             _parentEditId = parentRecord.parentEditId;
             _baseImage = parentRecord.originalImagePath;
@@ -2986,7 +2996,6 @@ class _ImageEditPageState extends State<ImageEditPage>
           );
           await _fetchUserEditHistory();
         } else {
-          await EditHistoryRepository.deleteEdit(_parentEditId!);
           setState(() {
             _parentEditId = null;
             _baseImage = widget.imageFile.path;
@@ -4431,24 +4440,36 @@ class _ImageEditPageState extends State<ImageEditPage>
       setState(() => _applyTokenBalance(updatedBalance));
       _maybeTokenCubit()?.setBalance(updatedBalance);
 
+      final double? resolvedUserArea =
+          double.tryParse(_areaController.text) ?? _systemArea;
+      final List<Map<String, dynamic>> appliedLaminates =
+          _collectAppliedLaminatesPayload(
+            cubit: cubit,
+            state: state,
+            areaSqFt: resolvedUserArea ?? _systemArea,
+          );
+      final Map<String, dynamic>? primaryLaminate = appliedLaminates.isNotEmpty
+          ? appliedLaminates.last
+          : null;
+
       var editId = const Uuid().v4();
       await cubit.saveToDatabase(
         localFurnitureId: widget.imageFile.path,
         imgPath: state.currentGeneratedImage!,
-        laminate: state.selectedPattern,
+        laminate: state.selectedPattern ?? primaryLaminate,
         customSessionId: editId,
         parentEditId: _parentEditId,
         systemArea: _systemArea,
-        userArea: double.tryParse(_areaController.text) ?? _systemArea,
+        userArea: resolvedUserArea,
       );
 
       // Trigger comparison details API call
-      if (state.selectedPattern != null) {
-        final pattern = state.selectedPattern!;
+      final compareLaminate = state.selectedPattern ?? primaryLaminate;
+      if (compareLaminate != null) {
         final model = ProductImageModel(
-          id: pattern['id']?.toString() ?? '0',
-          name: pattern['name']?.toString() ?? 'AI Design',
-          image: pattern['coverImage']?.toString() ?? '',
+          id: compareLaminate['id']?.toString() ?? '0',
+          name: compareLaminate['name']?.toString() ?? 'AI Design',
+          image: compareLaminate['coverImage']?.toString() ?? '',
           isTrending: false,
           category: _selectedCategory,
           subcategory: _selectedSubCategory,
@@ -4458,15 +4479,64 @@ class _ImageEditPageState extends State<ImageEditPage>
 
       if (widget.image_id != null && CurrentUser.ownerId == _ownerId) {
         try {
+          String? serverParentEditId;
+          if (_parentEditId != null && _parentEditId!.isNotEmpty) {
+            final parentRow = await EditHistoryRepository.getEditById(
+              _parentEditId!,
+            );
+            if (parentRow?.serverEditId != null &&
+                parentRow!.serverEditId!.isNotEmpty) {
+              serverParentEditId = parentRow.serverEditId;
+            } else {
+              final serverMatch = _userEdits
+                  .where(
+                    (e) =>
+                        e.id == _parentEditId &&
+                        e.editedImageUrl.startsWith('http'),
+                  )
+                  .firstOrNull;
+              serverParentEditId = serverMatch?.id;
+            }
+          }
+
           final record = await _userEditsService.postEdit(
             editedFile: File(state.currentGeneratedImage!),
             furnitureId: widget.image_id!,
+            usedLaminates: appliedLaminates,
+            parentEditId: serverParentEditId,
+            laminateName: primaryLaminate?['name']?.toString(),
+            laminateSku:
+                (primaryLaminate?['sku'] ?? primaryLaminate?['code'])
+                    ?.toString(),
+            systemArea: (_systemArea != null && _systemArea! >= 0)
+                ? _systemArea
+                : null,
+            userArea: (resolvedUserArea != null && resolvedUserArea >= 0)
+                ? resolvedUserArea
+                : null,
           );
           if (CurrentUser.ownerId == _ownerId &&
               record != null &&
               record.id.isNotEmpty &&
               record.id != widget.image_id) {
-            editId = await EditHistoryRepository.linkServerEdit(editId, record.id);
+            editId = await EditHistoryRepository.linkServerEdit(
+              editId,
+              record.id,
+              serverRecord: record,
+            );
+          }
+        } on UserEditsException catch (error) {
+          debugPrint('Final edit saved locally. Server sync failed: $error');
+          if (mounted &&
+              (error.statusCode == 403 || error.statusCode == 422)) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Saved locally, could not sync to cloud: ${error.message}',
+                ),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
           }
         } catch (error) {
           debugPrint('Final edit saved locally. Server sync failed.');
@@ -4524,6 +4594,130 @@ class _ImageEditPageState extends State<ImageEditPage>
     }
   }
 
+  int _estimateSheetsForArea(double? areaSqFt) {
+    final double hInches = _customHeightInches;
+    final double wInches = _customWidthInches;
+    final double selectionAreaSqFt = (hInches * wInches) / 144.0;
+    final double area = areaSqFt ?? selectionAreaSqFt;
+    final double ratio = selectionAreaSqFt > 0
+        ? (area / selectionAreaSqFt)
+        : 1.0;
+    final int opt1 = rectanglesNeeded(
+      bigWidth: wInches,
+      bigHeight: hInches,
+      smallWidth: 96.0,
+      smallHeight: 48.0,
+    );
+    final int opt2 = rectanglesNeeded(
+      bigWidth: wInches,
+      bigHeight: hInches,
+      smallWidth: 48.0,
+      smallHeight: 96.0,
+    );
+    final int baseSheets = opt1 < opt2 ? opt1 : opt2;
+    final double sheetsNeeded = ratio * baseSheets;
+    final int est = sheetsNeeded.ceil();
+    return est < 1 ? 1 : est;
+  }
+
+  List<Map<String, dynamic>> _collectAppliedLaminatesPayload({
+    required ImageEditCubit cubit,
+    required ImageEditState state,
+    double? areaSqFt,
+  }) {
+    final int fallbackEst = _estimateSheetsForArea(areaSqFt);
+    final List<Map<String, dynamic>> result = [];
+    final Set<String> seenKeys = {};
+
+    void addCandidate(Map<String, dynamic>? raw) {
+      if (raw == null) return;
+      final copy = Map<String, dynamic>.from(raw);
+      copy['estimatedSheets'] ??= fallbackEst;
+      final normalized = EditRecord.normalizeLaminateEntry(copy);
+      final key = normalized['id']?.toString().isNotEmpty == true
+          ? normalized['id'].toString()
+          : (normalized['sku']?.toString().isNotEmpty == true
+                ? normalized['sku'].toString()
+                : normalized['name']?.toString() ?? normalized.toString());
+      if (seenKeys.add(key)) {
+        result.add(normalized);
+      }
+    }
+
+    for (final item in cubit.state.generatedHistory) {
+      final lam = item['laminate'];
+      if (lam is Map) {
+        addCandidate(Map<String, dynamic>.from(lam));
+      }
+      if (item['generated'] == state.currentGeneratedImage) break;
+    }
+
+    if (result.isEmpty) {
+      addCandidate(state.selectedPattern);
+    }
+    if (result.isEmpty) {
+      addCandidate(_selectedTexture);
+    }
+    return result;
+  }
+
+  Future<List<Map<String, dynamic>>> _resolveUsedLaminatesForRecord(
+    EditRecord record, {
+    String? imgPath,
+  }) async {
+    final int fallbackEst = _estimateSheetsForArea(
+      record.userArea ?? record.systemArea,
+    );
+    final List<Map<String, dynamic>> merged = [];
+    final Set<String> seenKeys = {};
+
+    void addAllNormalized(List<Map<String, dynamic>> list) {
+      for (final raw in list) {
+        final copy = Map<String, dynamic>.from(raw);
+        copy['estimatedSheets'] ??= fallbackEst;
+        final normalized = EditRecord.normalizeLaminateEntry(copy);
+        final key = normalized['id']?.toString().isNotEmpty == true
+            ? normalized['id'].toString()
+            : (normalized['sku']?.toString().isNotEmpty == true
+                  ? normalized['sku'].toString()
+                  : normalized['name']?.toString() ?? normalized.toString());
+        if (seenKeys.add(key)) {
+          merged.add(normalized);
+        }
+      }
+    }
+
+    // Backend cumulative usedLaminates first (survives reinstall / cross-device)
+    addAllNormalized(record.usedLaminatesList);
+
+    // Also include local SQLite parent chain for offline chained edits
+    try {
+      final localChain = await EditHistoryRepository.getCumulativeLaminates(
+        record.id,
+      );
+      addAllNormalized(localChain);
+    } catch (e) {
+      debugPrint('getCumulativeLaminates error: $e');
+    }
+
+    if (merged.isEmpty && imgPath != null && mounted) {
+      final cubit = context.read<ImageEditCubit>();
+      for (final item in cubit.state.generatedHistory) {
+        if (item['laminate'] is Map) {
+          addAllNormalized([
+            Map<String, dynamic>.from(item['laminate'] as Map),
+          ]);
+        }
+        if (item['generated'] == imgPath) break;
+      }
+      if (merged.isEmpty && _selectedTexture != null) {
+        addAllNormalized([_selectedTexture!]);
+      }
+    }
+
+    return merged;
+  }
+
   Future<void> _navigateToFinalizePage() async {
     List<Map<String, dynamic>> usedLaminates = [];
     String finalImage = widget.imageFile.path;
@@ -4534,143 +4728,29 @@ class _ImageEditPageState extends State<ImageEditPage>
       if (selectedIndex >= 0 && selectedIndex < _userEdits.length) {
         final selectedRecord = _userEdits[selectedIndex];
         finalImage = selectedRecord.editedImageUrl;
-        // Walk the full parent chain for cumulative laminates
-        try {
-          usedLaminates = await EditHistoryRepository.getCumulativeLaminates(
-            selectedRecord.id,
-          );
-        } catch (e) {
-          debugPrint('getCumulativeLaminates error: $e');
-          usedLaminates = List.from(selectedRecord.usedLaminatesList);
-        }
-        final double hInches = _customHeightInches;
-        final double wInches = _customWidthInches;
-        final double selectionAreaSqFt = (hInches * wInches) / 144.0;
-        final double area =
-            selectedRecord.userArea ??
-            selectedRecord.systemArea ??
-            selectionAreaSqFt;
-        final double ratio = selectionAreaSqFt > 0
-            ? (area / selectionAreaSqFt)
-            : 1.0;
-        final int opt1 = rectanglesNeeded(
-          bigWidth: wInches,
-          bigHeight: hInches,
-          smallWidth: 96.0,
-          smallHeight: 48.0,
+        usedLaminates = await _resolveUsedLaminatesForRecord(
+          selectedRecord,
+          imgPath: finalImage,
         );
-        final int opt2 = rectanglesNeeded(
-          bigWidth: wInches,
-          bigHeight: hInches,
-          smallWidth: 48.0,
-          smallHeight: 96.0,
-        );
-        final int baseSheets = opt1 < opt2 ? opt1 : opt2;
-        final double sheetsNeeded = ratio * baseSheets;
-        int est = sheetsNeeded.ceil();
-        if (est < 1) est = 1;
-
-        usedLaminates = usedLaminates.map((e) {
-          final m = Map<String, dynamic>.from(e);
-          // Only fill in estimatedSheets when the laminate doesn't already
-          // carry its own value (stamped at apply time from dimension dialog).
-          if (m['estimatedSheets'] == null) {
-            m['estimatedSheets'] = est;
-          }
-          return m;
-        }).toList();
       }
     } else if (_userEdits.isNotEmpty) {
       final latestRecord = _userEdits.first;
       finalImage = latestRecord.editedImageUrl;
-      try {
-        usedLaminates = await EditHistoryRepository.getCumulativeLaminates(
-          latestRecord.id,
-        );
-      } catch (e) {
-        debugPrint('getCumulativeLaminates error: $e');
-        usedLaminates = List.from(latestRecord.usedLaminatesList);
-      }
-      final double hInches = _customHeightInches;
-      final double wInches = _customWidthInches;
-      final double selectionAreaSqFt = (hInches * wInches) / 144.0;
-      final double area =
-          latestRecord.userArea ?? latestRecord.systemArea ?? selectionAreaSqFt;
-      final double ratio = selectionAreaSqFt > 0
-          ? (area / selectionAreaSqFt)
-          : 1.0;
-      final int opt1 = rectanglesNeeded(
-        bigWidth: wInches,
-        bigHeight: hInches,
-        smallWidth: 96.0,
-        smallHeight: 48.0,
+      usedLaminates = await _resolveUsedLaminatesForRecord(
+        latestRecord,
+        imgPath: finalImage,
       );
-      final int opt2 = rectanglesNeeded(
-        bigWidth: wInches,
-        bigHeight: hInches,
-        smallWidth: 48.0,
-        smallHeight: 96.0,
-      );
-      final int baseSheets = opt1 < opt2 ? opt1 : opt2;
-      final double sheetsNeeded = ratio * baseSheets;
-      int est = sheetsNeeded.ceil();
-      if (est < 1) est = 1;
-
-      usedLaminates = usedLaminates.map((e) {
-        final m = Map<String, dynamic>.from(e);
-        // Only fill in estimatedSheets when the laminate doesn't already
-        // carry its own value (stamped at apply time from dimension dialog).
-        if (m['estimatedSheets'] == null) {
-          m['estimatedSheets'] = est;
-        }
-        return m;
-      }).toList();
     } else {
       // Fallback: pull from in-memory cubit history (no DB record yet)
       final state = context.read<ImageEditCubit>().state;
       final cubit = context.read<ImageEditCubit>();
-      final double hInches = _customHeightInches;
-      final double wInches = _customWidthInches;
-      final double selectionAreaSqFt = (hInches * wInches) / 144.0;
-      final double currentArea =
-          double.tryParse(_areaController.text) ??
-          _systemArea ??
-          selectionAreaSqFt;
-      final double ratio = selectionAreaSqFt > 0
-          ? (currentArea / selectionAreaSqFt)
-          : 1.0;
-      final int opt1 = rectanglesNeeded(
-        bigWidth: wInches,
-        bigHeight: hInches,
-        smallWidth: 96.0,
-        smallHeight: 48.0,
+      final double? currentArea =
+          double.tryParse(_areaController.text) ?? _systemArea;
+      usedLaminates = _collectAppliedLaminatesPayload(
+        cubit: cubit,
+        state: state,
+        areaSqFt: currentArea,
       );
-      final int opt2 = rectanglesNeeded(
-        bigWidth: wInches,
-        bigHeight: hInches,
-        smallWidth: 48.0,
-        smallHeight: 96.0,
-      );
-      final int baseSheets = opt1 < opt2 ? opt1 : opt2;
-      final double sheetsNeeded = ratio * baseSheets;
-      int currentEst = sheetsNeeded.ceil();
-      if (currentEst < 1) currentEst = 1;
-
-      for (var item in cubit.state.generatedHistory) {
-        if (item['laminate'] != null) {
-          final lam = Map<String, dynamic>.from(item['laminate'] as Map);
-          lam['estimatedSheets'] = lam['estimatedSheets'] ?? currentEst;
-          if (!usedLaminates.any((element) => element['id'] == lam['id'])) {
-            usedLaminates.add(lam);
-          }
-        }
-        if (item['generated'] == state.currentGeneratedImage) break;
-      }
-      if (usedLaminates.isEmpty && _selectedTexture != null) {
-        final lam = Map<String, dynamic>.from(_selectedTexture!);
-        lam['estimatedSheets'] = lam['estimatedSheets'] ?? currentEst;
-        usedLaminates.add(lam);
-      }
       finalImage = state.currentGeneratedImage ?? widget.imageFile.path;
     }
 

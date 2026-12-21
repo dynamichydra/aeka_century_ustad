@@ -2,6 +2,7 @@ class EditHistoryData {
   final String id;
   final String furnitureId;
   final String sessionId;
+  final String? serverEditId;
   final String originalImagePath;
   final String editedImagePath;
   final DateTime editedAt;
@@ -19,6 +20,7 @@ class EditHistoryData {
     required this.id,
     required this.furnitureId,
     required this.sessionId,
+    this.serverEditId,
     required this.originalImagePath,
     required this.editedImagePath,
     required this.editedAt,
@@ -36,6 +38,7 @@ class EditHistoryData {
       'id': id,
       'furniture_id': furnitureId,
       'session_id': sessionId,
+      'server_edit_id': serverEditId,
       'original_image_path': originalImagePath,
       'edited_image_path': editedImagePath,
       'edited_at': editedAt.toIso8601String(),
@@ -54,6 +57,7 @@ class EditHistoryData {
       id: map['id'],
       furnitureId: map['furniture_id'],
       sessionId: map['session_id'] ?? '',
+      serverEditId: map['server_edit_id'],
       originalImagePath: map['original_image_path'],
       editedImagePath: map['edited_image_path'],
       editedAt: DateTime.parse(map['edited_at']),
