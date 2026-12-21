@@ -3175,10 +3175,25 @@ class _ImageEditPageState extends State<ImageEditPage>
     if (index == 0) {
       return GestureDetector(
         onTap: () async {
+          final currentGenerated =
+              context.read<ImageEditCubit>().state.currentGeneratedImage;
+          File colorPickerImage = widget.imageFile;
+          if (currentGenerated != null &&
+              currentGenerated.isNotEmpty &&
+              File(currentGenerated).existsSync()) {
+            colorPickerImage = File(currentGenerated);
+          } else if (_baseImage.isNotEmpty &&
+              (_baseImage.startsWith('http') || File(_baseImage).existsSync())) {
+            colorPickerImage = File(_baseImage);
+          } else if (!colorPickerImage.existsSync() &&
+              widget.imageUrl != null &&
+              widget.imageUrl!.startsWith('http')) {
+            colorPickerImage = File(widget.imageUrl!);
+          }
           final Color? picked = await context.push<Color>(
             AppRoutes.imageColorPicker,
             extra: {
-              'imageFile': widget.imageFile,
+              'imageFile': colorPickerImage,
               'originalImage': widget.imageFile,
             },
           );

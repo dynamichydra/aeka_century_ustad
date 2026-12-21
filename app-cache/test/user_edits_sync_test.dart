@@ -9,6 +9,7 @@ import 'package:century_ai/features/camera_pages/controllers/history_controller.
 import 'package:century_ai/features/camera_pages/data/models/edit_record.dart';
 import 'package:century_ai/features/camera_pages/data/services/user_edits_service.dart';
 import 'package:century_ai/features/auth/presentation/widgets/user_avatar.dart';
+import 'package:century_ai/features/camera_pages/presentation/pages/image_color_picker.dart';
 import 'package:century_ai/features/camera_pages/presentation/pages/image_finalize_page.dart';
 import 'package:century_ai/features/camera_pages/presentation/widgets/persisted_network_image.dart';
 import 'package:dio/dio.dart';
@@ -647,6 +648,48 @@ void main() {
         await tester.pump();
 
         expect(find.byType(EmptyUserAvatar), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ImageColorPickerPage loads image cleanly even when FileImage is already cached',
+      (tester) async {
+        final realImg = File('assets/DECO/SENZURA/Living room.jpg');
+        await tester.runAsync(() async {
+          final bytes = await realImg.readAsBytes();
+          final tmp = await Directory.systemTemp.createTemp('color_pick_test_');
+          final cachedFile = File('${tmp.path}/room.jpg');
+          await cachedFile.writeAsBytes(bytes, flush: true);
+
+          await tester.pumpWidget(
+            MaterialApp(home: ImageColorPickerPage(imageFile: cachedFile)),
+          );
+          await tester.pump();
+          await Future.delayed(const Duration(milliseconds: 200));
+          await tester.pump();
+
+          expect(find.byType(Image), findsAtLeastNWidgets(1));
+          expect(find.byIcon(Icons.gps_fixed), findsAtLeastNWidgets(1));
+          expect(find.text('Could not load image'), findsNothing);
+        });
+      },
+    );
+
+    testWidgets(
+      'ImageColorPickerPage shows error UI instead of infinite spinner when local file is missing',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ImageColorPickerPage(
+              imageFile: File('/nonexistent/path/missing_room.jpg'),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('Could not load image'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
       },
     );
   });

@@ -406,7 +406,7 @@ void main() {
       await dialogFuture;
     });
 
-    testWidgets('HomeDrawer shows live remaining / total credits from TokenCubit', (
+    testWidgets('HomeDrawer does not display Try-On Credits tracking', (
       tester,
     ) async {
       final tokenCubit = TokenCubit(TokenService(Dio()))
@@ -444,7 +444,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.text('Try-On Credits (12 / 15 left)'), findsOneWidget);
+      expect(find.textContaining('Try-On Credits'), findsNothing);
     });
   });
 }

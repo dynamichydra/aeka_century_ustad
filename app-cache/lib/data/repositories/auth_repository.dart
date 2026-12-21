@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:century_ai/core/network/api_client.dart';
 import 'package:century_ai/data/models/auth_session.dart';
+import 'package:century_ai/data/services/sms_autofill_service.dart';
 import 'package:century_ai/utils/exceptions/firebase_auth_exceptions.dart';
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 enum AuthBlockReason { noAccountFound, loginLimitReached, accountDeactivated }
 
@@ -25,12 +27,17 @@ class AuthBlockException extends AuthFailure {
 }
 
 class AuthRepository {
-  AuthRepository({FirebaseAuth? firebaseAuth, ApiClient? client})
-    : _firebaseAuth = firebaseAuth ?? FirebaseAuth.instance,
-      _client = client ?? ApiClient.shared;
+  AuthRepository({
+    FirebaseAuth? firebaseAuth,
+    ApiClient? client,
+    SmsAutofillService? smsAutofill,
+  }) : _firebaseAuth = firebaseAuth ?? FirebaseAuth.instance,
+       _client = client ?? ApiClient.shared,
+       _smsAutofill = smsAutofill ?? SmsAutofillService.shared;
 
   final FirebaseAuth _firebaseAuth;
   final ApiClient _client;
+  final SmsAutofillService _smsAutofill;
   final _autoSignIns = StreamController<AuthSession>.broadcast();
   final _autoCodes = StreamController<String>.broadcast();
 
@@ -119,6 +126,11 @@ class AuthRepository {
 
     await _ensureEligible(number);
 
+    // Arm Google SMS User Consent before Firebase sends the OTP so fast-arriving
+    // SMS messages are never missed between codeSent and OtpPage mounting.
+    _smsAutofill.clearPendingOtp();
+    await _smsAutofill.startListening();
+
     final challenge = ++_challenge;
     final sent = Completer<void>();
     if (_requestedPhone != number) _resendToken = null;
@@ -129,7 +141,11 @@ class AuthRepository {
       _firebaseAuth
           .verifyPhoneNumber(
             phoneNumber: number,
-            timeout: const Duration(seconds: 60),
+            // Disables Firebase Auth's internal SmsRetriever receiver on Android so Google
+            // SMS User Consent can read any OTP SMS without triggering Firebase's zzagp NPE.
+            timeout: defaultTargetPlatform == TargetPlatform.android
+                ? Duration.zero
+                : const Duration(seconds: 60),
             forceResendingToken: _resendToken,
             verificationCompleted: (credential) async {
               if (challenge != _challenge || _client.user != null) return;
@@ -146,6 +162,7 @@ class AuthRepository {
               }
             },
             verificationFailed: (error) {
+              unawaited(_smsAutofill.stopListening());
               if (!sent.isCompleted) {
                 sent.completeError(
                   AuthFailure(TFirebaseAuthException(error.code).message),
@@ -164,6 +181,7 @@ class AuthRepository {
             },
           )
           .catchError((Object error) {
+            unawaited(_smsAutofill.stopListening());
             if (sent.isCompleted) return;
             sent.completeError(
               AuthFailure(
@@ -193,6 +211,8 @@ class AuthRepository {
     _verificationId = null;
     _resendToken = null;
     _requestedPhone = null;
+    _smsAutofill.clearPendingOtp();
+    unawaited(_smsAutofill.stopListening());
   }
 
   Future<void> logout() {

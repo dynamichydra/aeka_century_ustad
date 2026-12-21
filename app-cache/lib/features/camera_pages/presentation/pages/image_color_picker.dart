@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:century_ai/features/camera_pages/presentation/widgets/persisted_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:go_router/go_router.dart';
@@ -36,8 +38,21 @@ class _ImageColorPickerPageState extends State<ImageColorPickerPage> {
   bool _isDraggingTarget = false;
 
   double? _imageAspectRatio;
+  bool _imageLoadError = false;
   double _dragX = 0.0;
   double _dragY = 0.0;
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageStreamListener;
+
+  bool get _isNetworkSource => _currentImage.path.startsWith('http');
+
+  void _clearStreamListener() {
+    if (_imageStream != null && _imageStreamListener != null) {
+      _imageStream!.removeListener(_imageStreamListener!);
+    }
+    _imageStream = null;
+    _imageStreamListener = null;
+  }
 
   void _setImage(File newImage) {
     setState(() {
@@ -45,6 +60,7 @@ class _ImageColorPickerPageState extends State<ImageColorPickerPage> {
       _cachedImage = null;
       _pixelData = null;
       _imageAspectRatio = null;
+      _imageLoadError = false;
       _dragX = 0.0;
       _dragY = 0.0;
       _imageKey = GlobalKey();
@@ -53,18 +69,31 @@ class _ImageColorPickerPageState extends State<ImageColorPickerPage> {
   }
 
   void _resolveImageSize() {
-    final ImageProvider imageProvider = FileImage(_currentImage);
+    _clearStreamListener();
+    if (!mounted) return;
+    if (!_isNetworkSource && !_currentImage.existsSync()) {
+      setState(() => _imageLoadError = true);
+      return;
+    }
+
+    final ImageProvider imageProvider = _isNetworkSource
+        ? CachedNetworkImageProvider(_currentImage.path)
+        : FileImage(_currentImage);
     final ImageStream stream = imageProvider.resolve(
       const ImageConfiguration(),
     );
-    ImageStreamListener? listener;
+    late final ImageStreamListener listener;
     listener = ImageStreamListener(
       (ImageInfo info, bool synchronousCall) {
-        if (mounted) {
-          final size = MediaQuery.of(context).size;
+        void applyResolvedSize() {
+          if (!mounted) return;
+          final size = MediaQuery.sizeOf(context);
           setState(() {
             _imageAspectRatio = info.image.width / info.image.height;
-            _touchPos = Offset(size.width / 2, size.height * 0.3);
+            _imageLoadError = false;
+            if (_touchPos == Offset.zero) {
+              _touchPos = Offset(size.width / 2, size.height * 0.3);
+            }
             _dragX = 0.0;
             _dragY = 0.0;
           });
@@ -72,17 +101,33 @@ class _ImageColorPickerPageState extends State<ImageColorPickerPage> {
             _captureBoundary();
           });
         }
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          stream.removeListener(listener!);
-        });
+
+        // If ImageCache resolves synchronously inside initState/build, defer
+        // reading MediaQuery / calling setState until the current frame completes.
+        if (synchronousCall) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            applyResolvedSize();
+            _clearStreamListener();
+          });
+        } else {
+          applyResolvedSize();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _clearStreamListener();
+          });
+        }
       },
       onError: (exception, stackTrace) {
         debugPrint("Error loading image size: $exception");
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          stream.removeListener(listener!);
-        });
+        if (mounted) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() => _imageLoadError = true);
+            _clearStreamListener();
+          });
+        }
       },
     );
+    _imageStream = stream;
+    _imageStreamListener = listener;
     stream.addListener(listener);
   }
 
@@ -90,7 +135,15 @@ class _ImageColorPickerPageState extends State<ImageColorPickerPage> {
   void initState() {
     super.initState();
     _currentImage = widget.imageFile;
-    _resolveImageSize();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _resolveImageSize();
+    });
+  }
+
+  @override
+  void dispose() {
+    _clearStreamListener();
+    super.dispose();
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -181,8 +234,41 @@ class _ImageColorPickerPageState extends State<ImageColorPickerPage> {
                 final viewportWidth = constraints.maxWidth;
                 final viewportHeight = constraints.maxHeight;
 
+                if (_imageLoadError) {
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.broken_image_outlined,
+                          color: Colors.white70,
+                          size: 40,
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Could not load image',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () {
+                            setState(() => _imageLoadError = false);
+                            _resolveImageSize();
+                          },
+                          child: const Text(
+                            'Retry',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
                 if (_imageAspectRatio == null) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const Center(
+                    child: CircularProgressIndicator(color: Colors.white),
+                  );
                 }
 
                 final viewportRatio = viewportWidth / viewportHeight;
@@ -280,12 +366,20 @@ class _ImageColorPickerPageState extends State<ImageColorPickerPage> {
                               maxHeight: scaledHeight,
                               child: Transform.translate(
                                 offset: Offset(_dragX, _dragY),
-                                child: Image.file(
-                                  _currentImage,
-                                  width: scaledWidth,
-                                  height: scaledHeight,
-                                  fit: BoxFit.fill,
-                                ),
+                                child: _isNetworkSource
+                                    ? PersistedNetworkImage(
+                                        imageUrl: _currentImage.path,
+                                        width: scaledWidth,
+                                        height: scaledHeight,
+                                        fit: BoxFit.fill,
+                                        backgroundColor: Colors.black,
+                                      )
+                                    : Image.file(
+                                        _currentImage,
+                                        width: scaledWidth,
+                                        height: scaledHeight,
+                                        fit: BoxFit.fill,
+                                      ),
                               ),
                             ),
                           ),

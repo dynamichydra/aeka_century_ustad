@@ -7,12 +7,14 @@ import 'package:century_ai/data/models/user_profile.dart';
 import 'package:century_ai/data/services/profile_cloud_sync.dart';
 import 'package:century_ai/cubit/auth/auth_cubit.dart';
 import 'package:century_ai/data/repositories/user_profile_repository.dart';
+import 'package:century_ai/data/services/sms_autofill_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:century_ai/db/repositories/local_user_profile_repository.dart';
 import 'package:century_ai/features/auth/presentation/widgets/auth_widgets.dart';
 import 'package:century_ai/router/app_routes.dart';
 import 'package:century_ai/utils/popups/loaders.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -182,7 +184,9 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
         >();
     await FirebaseAuth.instance.verifyPhoneNumber(
       phoneNumber: phone,
-      timeout: const Duration(seconds: 60),
+      timeout: defaultTargetPlatform == TargetPlatform.android
+          ? Duration.zero
+          : const Duration(seconds: 60),
       verificationCompleted: (credential) {
         if (!completer.isCompleted) {
           completer.complete((verificationId: null, credential: credential));
@@ -775,10 +779,27 @@ class _DeleteAccountVerificationSheetState
     extends State<_DeleteAccountVerificationSheet> {
   final _phoneController = TextEditingController();
   final _codeController = TextEditingController();
+  final SmsAutofillService _smsAutofill = SmsAutofillService.shared;
+  StreamSubscription<String>? _smsConsentSub;
   var _otpStep = false;
   var _sendingCode = false;
   String? _verificationId;
   String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _smsConsentSub = _smsAutofill.otpStream.listen(_handleAutoCode);
+  }
+
+  void _handleAutoCode(String code) {
+    if (!mounted || !_otpStep) return;
+    _smsAutofill.clearPendingOtp();
+    _codeController.text = code;
+    if (code.length == 6 && _verificationId != null) {
+      _submitCode();
+    }
+  }
 
   String _normalize(String value) {
     return _normalizeIndianPhone(value);
@@ -799,9 +820,12 @@ class _DeleteAccountVerificationSheetState
       _errorMessage = null;
     });
     try {
+      _smsAutofill.clearPendingOtp();
+      await _smsAutofill.startListening();
       final challenge = await widget.sendCode('+91$enteredPhone');
       if (!mounted) return;
       if (challenge.credential case final credential?) {
+        unawaited(_smsAutofill.stopListening());
         Navigator.pop(context, credential);
         return;
       }
@@ -810,13 +834,20 @@ class _DeleteAccountVerificationSheetState
         _otpStep = true;
         _sendingCode = false;
       });
+      if (_smsAutofill.consumePendingOtp() case final pendingCode?) {
+        _handleAutoCode(pendingCode);
+      } else {
+        unawaited(_smsAutofill.ensureListening());
+      }
     } on FirebaseAuthException catch (error) {
+      unawaited(_smsAutofill.stopListening());
       if (!mounted) return;
       setState(() {
         _sendingCode = false;
         _errorMessage = widget.authErrorMessage(error);
       });
     } catch (_) {
+      unawaited(_smsAutofill.stopListening());
       if (!mounted) return;
       setState(() {
         _sendingCode = false;
@@ -842,6 +873,8 @@ class _DeleteAccountVerificationSheetState
 
   @override
   void dispose() {
+    _smsConsentSub?.cancel();
+    unawaited(_smsAutofill.dispose());
     _phoneController.dispose();
     _codeController.dispose();
     super.dispose();
@@ -892,6 +925,7 @@ class _DeleteAccountVerificationSheetState
                 controller: _codeController,
                 autofocus: true,
                 keyboardType: TextInputType.number,
+                autofillHints: const [AutofillHints.oneTimeCode],
                 maxLength: 6,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: const InputDecoration(

@@ -89,7 +89,10 @@ android {
             // Enable resource shrinking, which is performed by the Android Gradle plugin.
             isShrinkResources = true
             
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             
             signingConfig = signingConfigs.getByName("release")
         }
@@ -102,6 +105,7 @@ android {
 
 dependencies {
     implementation("com.google.android.material:material:1.13.0")
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.3.1")
 }
 
 kotlin {

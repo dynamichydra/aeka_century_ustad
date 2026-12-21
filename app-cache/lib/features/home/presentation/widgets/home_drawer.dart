@@ -3,10 +3,8 @@ import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/core/constants/sample_bsm_contact.dart';
 import 'package:century_ai/cubit/auth/auth_cubit.dart';
 import 'package:century_ai/cubit/tokens/token_cubit.dart';
-import 'package:century_ai/cubit/tokens/token_state.dart';
 import 'package:century_ai/db/repositories/local_user_profile_repository.dart';
 import 'package:century_ai/features/auth/presentation/widgets/user_avatar.dart';
-import 'package:century_ai/features/camera_pages/presentation/widgets/toolbar/credit_usage_button.dart';
 import 'package:century_ai/router/app_routes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -133,36 +131,6 @@ class HomeDrawer extends StatelessWidget {
                     label: 'Share The App',
                     onTap: () => _close(context),
                   ),
-                  if (_maybeTokenCubit(context) case final tokenCubit?)
-                    BlocBuilder<TokenCubit, TokenState>(
-                      bloc: tokenCubit,
-                      builder: (context, tokenState) {
-                        final balance = tokenState.balance;
-                        final subtitle = balance != null
-                            ? '${balance.remainingTokens} / ${balance.totalTokens} left'
-                            : tokenState.isLoading
-                            ? 'Loading…'
-                            : null;
-                        return _DrawerItem(
-                          icon: const Icon(Icons.toll_rounded),
-                          label: subtitle == null
-                              ? 'Try-On Credits'
-                              : 'Try-On Credits ($subtitle)',
-                          onTap: () {
-                            _close(context);
-                            if (balance == null && !tokenState.isLoading) {
-                              tokenCubit.loadBalance();
-                            }
-                            showCreditUsageDialog(
-                              context,
-                              balance?.usedTokens,
-                              total: balance?.totalTokens,
-                              resetsOn: balance?.resetsOn,
-                            );
-                          },
-                        );
-                      },
-                    ),
                 ],
               ),
             ),

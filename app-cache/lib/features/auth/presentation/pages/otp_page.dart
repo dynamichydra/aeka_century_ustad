@@ -4,6 +4,7 @@ import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/cubit/auth/auth_cubit.dart';
 import 'package:century_ai/cubit/auth/auth_state.dart';
 import 'package:century_ai/data/repositories/auth_repository.dart';
+import 'package:century_ai/data/services/sms_autofill_service.dart';
 import 'package:century_ai/features/auth/presentation/pages/login_support_page.dart';
 import 'package:century_ai/features/auth/presentation/widgets/auth_widgets.dart';
 import 'package:century_ai/router/app_routes.dart';
@@ -16,8 +17,9 @@ import 'package:iconsax/iconsax.dart';
 
 class OtpPage extends StatefulWidget {
   final String phone;
+  final SmsAutofillService? smsAutofill;
 
-  const OtpPage({super.key, required this.phone});
+  const OtpPage({super.key, required this.phone, this.smsAutofill});
 
   @override
   State<OtpPage> createState() => _OtpPageState();
@@ -30,7 +32,10 @@ class _OtpPageState extends State<OtpPage> {
   final _otpController = TextEditingController();
   final _otpFocus = FocusNode();
 
+  late final SmsAutofillService _smsAutofill =
+      widget.smsAutofill ?? SmsAutofillService.shared;
   StreamSubscription<String>? _autoCodeSub;
+  StreamSubscription<String>? _smsConsentSub;
 
   @override
   void initState() {
@@ -40,11 +45,35 @@ class _OtpPageState extends State<OtpPage> {
     _autoCodeSub = context.read<AuthRepository>().autoCodes.listen((code) {
       if (mounted) _otpController.text = code;
     });
+    // Android Google SMS User Consent API: autofill and verify once user taps Allow.
+    _smsConsentSub = _smsAutofill.otpStream.listen(_handleAutoCode);
+    if (_smsAutofill.consumePendingOtp() case final pendingCode?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _handleAutoCode(pendingCode);
+      });
+    }
+    unawaited(
+      widget.smsAutofill != null
+          ? _smsAutofill.startListening()
+          : _smsAutofill.ensureListening(),
+    );
     // Focus straight away so iOS shows the "From Messages" code suggestion.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _otpFocus.requestFocus();
     });
+  }
+
+  void _handleAutoCode(String code) {
+    if (!mounted) return;
+    _smsAutofill.clearPendingOtp();
+    _otpController.text = code;
+    final status = context.read<AuthCubit>().state.status;
+    if (code.length == _otpLength &&
+        status != AuthStatus.loading &&
+        status != AuthStatus.authenticated) {
+      unawaited(_verify());
+    }
   }
 
   void _changeNumber() {
@@ -63,6 +92,7 @@ class _OtpPageState extends State<OtpPage> {
     await cubit.requestOtp(widget.phone);
     if (!mounted) return;
     if (cubit.state.status == AuthStatus.otpSent) {
+      unawaited(_smsAutofill.ensureListening());
       _otpFocus.requestFocus();
       TLoaders.customToast(context: context, message: 'OTP sent again');
     }
@@ -87,6 +117,12 @@ class _OtpPageState extends State<OtpPage> {
   @override
   void dispose() {
     _autoCodeSub?.cancel();
+    _smsConsentSub?.cancel();
+    if (widget.smsAutofill == null) {
+      unawaited(_smsAutofill.dispose());
+    } else {
+      unawaited(_smsAutofill.stopListening());
+    }
     _otpController.dispose();
     _otpFocus.dispose();
     super.dispose();
