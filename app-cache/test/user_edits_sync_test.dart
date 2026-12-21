@@ -8,7 +8,9 @@ import 'package:century_ai/db/models/edit_history_data.dart';
 import 'package:century_ai/features/camera_pages/controllers/history_controller.dart';
 import 'package:century_ai/features/camera_pages/data/models/edit_record.dart';
 import 'package:century_ai/features/camera_pages/data/services/user_edits_service.dart';
+import 'package:century_ai/features/auth/presentation/widgets/user_avatar.dart';
 import 'package:century_ai/features/camera_pages/presentation/pages/image_finalize_page.dart';
+import 'package:century_ai/features/camera_pages/presentation/widgets/persisted_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -603,6 +605,48 @@ void main() {
         expect(find.text('Nordic Oak'), findsOneWidget);
         expect(find.text('NO-202'), findsOneWidget);
         expect(find.text('Est. sheets: 2'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ImageFinalizePage reserves image height with loader for remote persisted edits',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: ImageFinalizePage(
+              editedImage: 'https://cdn.example.com/persisted-edit.png',
+              usedLaminates: [
+                {
+                  'id': 'lam-1',
+                  'name': 'Royal Teak',
+                  'sku': 'RT-101',
+                  'estimatedSheets': 2,
+                },
+              ],
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(PersistedNetworkImage), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+        final imageRect = tester.getRect(find.byType(PersistedNetworkImage));
+        final labelsTop = tester.getTopLeft(find.text('Laminates used')).dy;
+        expect(imageRect.height, greaterThanOrEqualTo(240.0));
+        expect(labelsTop, greaterThan(imageRect.bottom - 1));
+      },
+    );
+
+    testWidgets(
+      'UserAvatar degrades cleanly to EmptyUserAvatar when no local or Firebase photo exists',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(home: Scaffold(body: UserAvatar(size: 40))),
+        );
+        await tester.pump();
+
+        expect(find.byType(EmptyUserAvatar), findsOneWidget);
       },
     );
   });

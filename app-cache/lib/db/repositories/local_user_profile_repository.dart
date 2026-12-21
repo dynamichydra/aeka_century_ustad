@@ -38,6 +38,7 @@ class LocalUserProfileRepository {
 
   /// App documents folder, cached so photos can be resolved synchronously.
   static String? _docsPath;
+  static final Map<String, Future<File?>> _photoRestores = {};
 
   static Future<void> initializeTable() async {
     _docsPath ??= (await getApplicationDocumentsDirectory()).path;
@@ -202,14 +203,81 @@ class LocalUserProfileRepository {
       clearCurrent();
       return;
     }
+    final uid = user['firebaseUid'] as String?;
     String? photo;
-    try {
-      photo = (await getProfile(user['firebaseUid'] as String))?.photoFileName;
-    } catch (_) {
-      // The backend profile can still be displayed without its local photo.
+    if (uid != null && uid.isNotEmpty) {
+      try {
+        photo = (await getProfile(uid))?.photoFileName;
+      } catch (_) {
+        // The backend profile can still be displayed without its local photo.
+      }
     }
     if (identical(user, ApiClient.shared.user)) {
       current.value = fromServer(user, photoFileName: photo);
+    }
+    if (uid != null && uid.isNotEmpty && photoFileSync(photo) == null) {
+      unawaited(restorePhotoFromFirebase(uid));
+    }
+  }
+
+  /// Restores the user's profile photo from Firebase Storage / Auth `photoURL`
+  /// into local storage and updates [current] if missing on disk.
+  static Future<File?> restorePhotoFromFirebase(String uid) {
+    if (uid.isEmpty) return Future.value(null);
+    final pending = _photoRestores[uid];
+    if (pending != null) return pending;
+    final future = _doRestorePhotoFromFirebase(uid).whenComplete(() {
+      _photoRestores.remove(uid);
+    });
+    _photoRestores[uid] = future;
+    return future;
+  }
+
+  static Future<File?> _doRestorePhotoFromFirebase(String uid) async {
+    try {
+      _docsPath ??= (await getApplicationDocumentsDirectory()).path;
+      final existing = await getProfile(uid);
+      final existingFile = photoFileSync(existing?.photoFileName);
+      if (existingFile != null) return existingFile;
+
+      final bytes = await ProfileCloudSync.fetchPhotoBytes(uid);
+      if (bytes == null || bytes.isEmpty) return null;
+
+      final fileName =
+          'profile_${uid}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final savedFile = File(p.join(_docsPath!, fileName));
+      await savedFile.writeAsBytes(bytes, flush: true);
+
+      final sessionUser = ApiClient.shared.user;
+      final updatedProfile = existing != null
+          ? UserProfileData(
+              uid: existing.uid,
+              phoneNumber: existing.phoneNumber,
+              firstName: existing.firstName,
+              lastName: existing.lastName,
+              email: existing.email,
+              address: existing.address,
+              motherTongue: existing.motherTongue,
+              occupation: existing.occupation,
+              photoFileName: fileName,
+              updatedAt: DateTime.now(),
+            )
+          : (sessionUser != null && sessionUser['firebaseUid'] == uid
+                ? fromServer(sessionUser, photoFileName: fileName)
+                : UserProfileData(
+                    uid: uid,
+                    firstName: '',
+                    lastName: '',
+                    email: '',
+                    photoFileName: fileName,
+                    updatedAt: DateTime.now(),
+                  ));
+
+      await saveProfile(updatedProfile);
+      return savedFile;
+    } catch (e) {
+      debugPrint('👤 [Profile] Could not restore photo from Firebase: $e');
+      return null;
     }
   }
 

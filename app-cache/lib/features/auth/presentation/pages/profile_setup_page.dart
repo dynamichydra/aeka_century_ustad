@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:century_ai/core/constants/colors.dart';
 import 'package:century_ai/data/models/user_profile.dart';
 import 'package:century_ai/data/services/profile_cloud_sync.dart';
@@ -56,6 +57,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
   /// Photo already saved for this user (file name in app documents).
   String? _savedPhotoFileName;
   File? _savedPhoto;
+  String? _savedPhotoUrl;
 
   /// Photo picked on this screen, not saved yet.
   File? _pickedPhoto;
@@ -249,12 +251,17 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     try {
       final remote = await repository.fetchProfile();
       final uid = repository.current?['firebaseUid'] as String?;
-      final local = uid != null && uid.isNotEmpty
+      var local = uid != null && uid.isNotEmpty
           ? await LocalUserProfileRepository.getProfile(uid)
           : null;
-      final photo = await LocalUserProfileRepository.photoFile(
+      var photo = await LocalUserProfileRepository.photoFile(
         local?.photoFileName,
       );
+      final firebasePhotoUrl = ProfileCloudSync.firebasePhotoUrl(uid);
+      if (photo == null && uid != null && uid.isNotEmpty) {
+        photo = await LocalUserProfileRepository.restorePhotoFromFirebase(uid);
+        local = await LocalUserProfileRepository.getProfile(uid) ?? local;
+      }
       if (!mounted) return;
       setState(() {
         _loadedProfile = remote;
@@ -279,6 +286,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
             _nonEmptyOrNull(local?.occupation);
         _savedPhotoFileName = local?.photoFileName;
         _savedPhoto = photo;
+        _savedPhotoUrl = firebasePhotoUrl;
         _loading = false;
       });
     } on ProfileApiException catch (error) {
@@ -423,6 +431,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
         _savedPhoto = LocalUserProfileRepository.photoFileSync(
           resolvedPhotoName,
         );
+        _savedPhotoUrl = ProfileCloudSync.firebasePhotoUrl(uid);
         _pickedPhoto = null;
       });
       if (widget.viewMode) {
@@ -545,6 +554,9 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
                             Center(
                               child: _ProfilePhoto(
                                 photo: photo,
+                                photoUrl: _pickedPhoto == null
+                                    ? _savedPhotoUrl
+                                    : null,
                                 onTap: _pickPhoto,
                               ),
                             ),
@@ -943,9 +955,14 @@ class _DeleteAccountVerificationSheetState
 
 class _ProfilePhoto extends StatelessWidget {
   final File? photo;
+  final String? photoUrl;
   final VoidCallback onTap;
 
-  const _ProfilePhoto({required this.photo, required this.onTap});
+  const _ProfilePhoto({
+    required this.photo,
+    this.photoUrl,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -969,7 +986,27 @@ class _ProfilePhoto extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: photo != null
             ? Image.file(photo!, fit: BoxFit.cover)
-            : const Icon(Iconsax.user, size: 56, color: Color(0xFF9E9E9E)),
+            : (photoUrl != null && photoUrl!.isNotEmpty
+                  ? CachedNetworkImage(
+                      imageUrl: photoUrl!,
+                      fit: BoxFit.cover,
+                      placeholder: (_, _) => const Center(
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Color(0xFFD0232A),
+                        ),
+                      ),
+                      errorWidget: (_, _, _) => const Icon(
+                        Iconsax.user,
+                        size: 56,
+                        color: Color(0xFF9E9E9E),
+                      ),
+                    )
+                  : const Icon(
+                      Iconsax.user,
+                      size: 56,
+                      color: Color(0xFF9E9E9E),
+                    )),
       ),
     );
   }

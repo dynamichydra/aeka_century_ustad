@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:century_ai/db/models/user_profile_data.dart';
+import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 
@@ -28,8 +30,72 @@ abstract final class ProfileCloudSync {
   static Reference _detailsRef(String uid) =>
       FirebaseStorage.instance.ref('users/$uid/profile.json');
 
+  /// Returns the signed-in Firebase user's direct `photoURL`, or `null` when
+  /// unavailable or when Firebase belongs to a different account.
+  static String? firebasePhotoUrl([String? expectedUid]) {
+    if (Firebase.apps.isEmpty) return null;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+    if (expectedUid != null &&
+        expectedUid.isNotEmpty &&
+        user.uid != expectedUid) {
+      return null;
+    }
+    final url = user.photoURL?.trim() ?? '';
+    return url.isEmpty ? null : url;
+  }
+
+  /// Downloads the profile photo directly from Firebase (`users/{uid}/profile.jpg`
+  /// in Firebase Storage, falling back to `user.photoURL`).
+  static Future<Uint8List?> fetchPhotoBytes(String uid) async {
+    if (Firebase.apps.isEmpty) return null;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.uid != uid) return null;
+
+    try {
+      final bytes = await _photoRef(
+        uid,
+      ).getData(5 * 1024 * 1024).timeout(_timeout);
+      if (bytes != null && bytes.isNotEmpty) {
+        return bytes;
+      }
+    } on FirebaseException catch (e) {
+      if (e.code != 'object-not-found') {
+        debugPrint(
+          '☁️ [Profile] Could not download Storage photo (${e.code})',
+        );
+      }
+    } catch (e) {
+      debugPrint('☁️ [Profile] Could not download Storage photo: $e');
+    }
+
+    final url = firebasePhotoUrl(uid);
+    if (url != null) {
+      try {
+        final response = await Dio()
+            .get<List<int>>(
+              url,
+              options: Options(
+                responseType: ResponseType.bytes,
+                receiveTimeout: _timeout,
+                sendTimeout: _timeout,
+              ),
+            )
+            .timeout(_timeout);
+        final data = response.data;
+        if (data != null && data.isNotEmpty) {
+          return Uint8List.fromList(data);
+        }
+      } catch (e) {
+        debugPrint('☁️ [Profile] Could not download photoURL: $e');
+      }
+    }
+    return null;
+  }
+
   /// Removes the profile objects stored for a user before deleting Auth.
   static Future<void> delete(String uid) async {
+    if (Firebase.apps.isEmpty) return;
     for (final reference in [_detailsRef(uid), _photoRef(uid)]) {
       try {
         await reference.delete().timeout(_timeout);
@@ -50,6 +116,7 @@ abstract final class ProfileCloudSync {
 
   /// Saves name, email, phone and (when given) a new photo to Firebase.
   static Future<void> push(UserProfileData profile, {File? newPhoto}) async {
+    if (Firebase.apps.isEmpty) return;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null || user.uid != profile.uid) return;
 
@@ -88,10 +155,15 @@ abstract final class ProfileCloudSync {
         await ref
             .putFile(newPhoto, SettableMetadata(contentType: 'image/jpeg'))
             .timeout(_timeout);
-        await user.updatePhotoURL(await ref.getDownloadURL());
+        final downloadUrl = await ref.getDownloadURL().timeout(_timeout);
+        await user.updatePhotoURL(downloadUrl).timeout(_timeout);
         debugPrint('☁️ [Profile] Uploaded profile photo');
+      } on FirebaseException catch (e) {
+        debugPrint(
+          '☁️ [Profile] Could not upload profile photo (${e.code})',
+        );
       } catch (e) {
-        debugPrint('☁️ [Profile] Could not upload profile photo');
+        debugPrint('☁️ [Profile] Could not upload profile photo: $e');
       }
     }
   }
@@ -100,6 +172,7 @@ abstract final class ProfileCloudSync {
   /// has none yet. [photoBytes] is the saved photo, if any.
   static Future<({UserProfileData profile, Uint8List? photoBytes})?>
   fetch() async {
+    if (Firebase.apps.isEmpty) return null;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return null;
 
@@ -131,18 +204,7 @@ abstract final class ProfileCloudSync {
         (details['email'] as String?)?.trim().nonEmpty ?? (user.email ?? '');
     if (firstName.isEmpty && email.isEmpty) return null;
 
-    Uint8List? photoBytes;
-    try {
-      photoBytes = await _photoRef(
-        user.uid,
-      ).getData(5 * 1024 * 1024).timeout(_timeout);
-    } on FirebaseException catch (e) {
-      if (e.code != 'object-not-found') {
-        debugPrint('☁️ [Profile] Could not download photo');
-      }
-    } catch (e) {
-      debugPrint('☁️ [Profile] Could not download photo');
-    }
+    final photoBytes = await fetchPhotoBytes(user.uid);
 
     return (
       profile: UserProfileData(

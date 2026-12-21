@@ -15,6 +15,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:century_ai/features/home/presentation/widgets/home_drawer.dart';
 import 'package:century_ai/features/camera_pages/presentation/widgets/image_compare_slider.dart';
+import 'package:century_ai/features/camera_pages/presentation/widgets/persisted_network_image.dart';
 import 'package:century_ai/core/constants/image_strings.dart';
 import 'package:century_ai/core/network/apis/laminate_api.dart'; // Added API Import
 import 'package:century_ai/core/network/cache/laminate_cache_service.dart';
@@ -1540,21 +1541,14 @@ class _ImageEditPageState extends State<ImageEditPage>
                             ClipRRect(
                               borderRadius: BorderRadius.circular(8),
                               child: imgPath.startsWith('http')
-                                  ? Image.network(
-                                      imgPath,
+                                  ? PersistedNetworkImage(
+                                      imageUrl: imgPath,
                                       fit: BoxFit.cover,
                                       width: double.infinity,
                                       height: double.infinity,
-                                      cacheWidth: 200,
-                                      errorBuilder: (c, e, s) => Container(
-                                        color: Colors.grey[200],
-                                        child: const Center(
-                                          child: Icon(
-                                            Icons.broken_image_outlined,
-                                            color: Colors.grey,
-                                          ),
-                                        ),
-                                      ),
+                                      memCacheWidth: 200,
+                                      loaderSize: 18,
+                                      backgroundColor: Colors.grey[200]!,
                                     )
                                   : Image.file(
                                       File(imgPath),
@@ -1872,10 +1866,10 @@ class _ImageEditPageState extends State<ImageEditPage>
         children: [
           isOriginal
               ? (widget.imageFile.path.startsWith('http')
-                    ? Image.network(
-                        widget.imageFile.path,
+                    ? PersistedNetworkImage(
+                        imageUrl: widget.imageFile.path,
                         fit: BoxFit.cover,
-                        cacheWidth: 400,
+                        memCacheWidth: 400,
                       )
                     : Image.file(
                         widget.imageFile,
@@ -1883,11 +1877,11 @@ class _ImageEditPageState extends State<ImageEditPage>
                         cacheWidth: 400,
                       ))
               : (isNetwork
-                    ? Image.network(
-                        path!,
+                    ? PersistedNetworkImage(
+                        imageUrl: path!,
                         fit: BoxFit.cover,
-                        cacheWidth: 400,
-                        errorBuilder: (c, e, s) => Image.file(
+                        memCacheWidth: 400,
+                        errorWidget: Image.file(
                           widget.imageFile,
                           fit: BoxFit.cover,
                           cacheWidth: 400,
@@ -2678,15 +2672,14 @@ class _ImageEditPageState extends State<ImageEditPage>
                       maxWidth: double.infinity,
                       maxHeight: double.infinity,
                       child: _baseImage.startsWith('http')
-                          ? Image.network(
-                              _baseImage,
+                          ? PersistedNetworkImage(
+                              imageUrl: _baseImage,
                               width:
                                   _originalImageWidth! * _currentDisplayScale,
                               height:
                                   _originalImageHeight! * _currentDisplayScale,
                               fit: BoxFit.fill,
-                              gaplessPlayback: true,
-                              cacheWidth: 800,
+                              memCacheWidth: 800,
                             )
                           : Image.file(
                               File(_baseImage),
@@ -2702,13 +2695,12 @@ class _ImageEditPageState extends State<ImageEditPage>
                   else
                     // Fallback before dimensions load: BoxFit.cover fills viewport
                     _baseImage.startsWith('http')
-                        ? Image.network(
-                            _baseImage,
+                        ? PersistedNetworkImage(
+                            imageUrl: _baseImage,
                             width: double.infinity,
                             height: MediaQuery.of(context).size.height * 0.40,
                             fit: BoxFit.cover,
-                            gaplessPlayback: true,
-                            cacheWidth: 800,
+                            memCacheWidth: 800,
                           )
                         : Image.file(
                             File(_baseImage),
@@ -2728,16 +2720,15 @@ class _ImageEditPageState extends State<ImageEditPage>
                         maxWidth: double.infinity,
                         maxHeight: double.infinity,
                         child: _currentAssetPreview!.startsWith('http')
-                            ? Image.network(
-                                _currentAssetPreview!,
+                            ? PersistedNetworkImage(
+                                imageUrl: _currentAssetPreview!,
                                 width:
                                     _originalImageWidth! * _currentDisplayScale,
                                 height:
                                     _originalImageHeight! *
                                     _currentDisplayScale,
                                 fit: BoxFit.fill,
-                                gaplessPlayback: true,
-                                cacheWidth: 800,
+                                memCacheWidth: 800,
                               )
                             : (_currentAssetPreview!.startsWith('/') ||
                                   _currentAssetPreview!.contains(
@@ -2768,13 +2759,12 @@ class _ImageEditPageState extends State<ImageEditPage>
                     else
                       // Fallback before dimensions load
                       _currentAssetPreview!.startsWith('http')
-                          ? Image.network(
-                              _currentAssetPreview!,
+                          ? PersistedNetworkImage(
+                              imageUrl: _currentAssetPreview!,
                               width: double.infinity,
                               height: MediaQuery.of(context).size.height * 0.40,
                               fit: BoxFit.cover,
-                              gaplessPlayback: true,
-                              cacheWidth: 800,
+                              memCacheWidth: 800,
                             )
                           : (_currentAssetPreview!.startsWith('/') ||
                                 _currentAssetPreview!.contains('tryon_result'))
@@ -4275,10 +4265,11 @@ class _ImageEditPageState extends State<ImageEditPage>
                 child: Stack(
                   children: [
                     if (imageUrl.isNotEmpty)
-                      Image.network(
-                        imageUrl,
+                      PersistedNetworkImage(
+                        imageUrl: imageUrl,
                         fit: BoxFit.contain,
-                        errorBuilder: (ctx, err, stack) => Container(
+                        placeholderHeight: 300,
+                        errorWidget: Container(
                           height: 300,
                           color: Colors.white,
                           child: const Icon(Icons.error_outline),
@@ -4375,10 +4366,10 @@ class _ImageEditPageState extends State<ImageEditPage>
                     child: Container(
                       color: Colors.white,
                       child: imageToShow.startsWith('http')
-                          ? Image.network(
-                              imageToShow,
+                          ? PersistedNetworkImage(
+                              imageUrl: imageToShow,
                               fit: BoxFit.contain,
-                              gaplessPlayback: true,
+                              placeholderHeight: 280,
                             )
                           : (imageToShow.startsWith('/') ||
                                 imageToShow.contains('tryon_result') ||

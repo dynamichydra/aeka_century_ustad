@@ -1,6 +1,7 @@
 import 'package:century_ai/db/models/user_profile_data.dart';
 import 'package:century_ai/db/repositories/local_user_profile_repository.dart';
 import 'package:century_ai/features/auth/presentation/widgets/user_avatar.dart';
+import 'package:century_ai/features/camera_pages/presentation/widgets/persisted_network_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -917,11 +918,14 @@ class _ImageFinalizePageState extends State<ImageFinalizePage> {
       );
     } else if (image is String) {
       if (image.startsWith('http')) {
-        imgWidget = Image.network(
-          image,
+        final placeholderHeight = (MediaQuery.sizeOf(context).height * 0.42)
+            .clamp(240.0, 420.0);
+        imgWidget = PersistedNetworkImage(
+          imageUrl: image,
           fit: BoxFit.contain,
           width: double.infinity,
-          cacheWidth: 600,
+          memCacheWidth: 600,
+          placeholderHeight: placeholderHeight,
         );
       } else if (image.startsWith('/') || image.contains('data/user') || image.contains('emulator') || image.contains('storage/emulated')) {
         imgWidget = Image.file(

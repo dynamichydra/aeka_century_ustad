@@ -204,14 +204,18 @@ class UserProfileRepository {
         Firebase.apps.isNotEmpty &&
         FirebaseAuth.instance.currentUser?.uid == uid;
     if (synced != null && (_client.useFirebaseSession || hasFirebaseUser)) {
-      unawaited(
-        ProfileCloudSync.push(
-          synced,
-          newPhoto: photoChanged
-              ? LocalUserProfileRepository.photoFileSync(photoFileName)
-              : null,
-        ),
-      );
+      if (photoChanged) {
+        final photoFile = await LocalUserProfileRepository.photoFile(
+          photoFileName,
+        );
+        await ProfileCloudSync.push(synced, newPhoto: photoFile);
+      } else {
+        unawaited(ProfileCloudSync.push(synced));
+        if (LocalUserProfileRepository.photoFileSync(synced.photoFileName) ==
+            null) {
+          unawaited(LocalUserProfileRepository.restorePhotoFromFirebase(uid));
+        }
+      }
     }
   }
 

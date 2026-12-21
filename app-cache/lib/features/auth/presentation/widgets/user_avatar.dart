@@ -1,11 +1,13 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:century_ai/data/services/profile_cloud_sync.dart';
 import 'package:century_ai/db/models/user_profile_data.dart';
 import 'package:century_ai/db/repositories/local_user_profile_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsax/iconsax.dart';
 
-/// Round picture of the signed-in user: their saved profile photo, or an
-/// empty-user placeholder when they have not added one. Updates when the
-/// profile is saved.
+/// Round picture of the signed-in user: their saved profile photo, or direct
+/// Firebase Auth `photoURL` fallback while caching locally, or an empty-user
+/// placeholder when none is set. Updates when the profile is saved.
 class UserAvatar extends StatelessWidget {
   final double size;
 
@@ -19,13 +21,23 @@ class UserAvatar extends StatelessWidget {
         final file = LocalUserProfileRepository.photoFileSync(
           profile?.photoFileName,
         );
+        final firebasePhotoUrl = file == null
+            ? ProfileCloudSync.firebasePhotoUrl(profile?.uid)
+            : null;
         return ClipOval(
           child: SizedBox(
             width: size,
             height: size,
             child: file != null
                 ? Image.file(file, fit: BoxFit.cover)
-                : EmptyUserAvatar(size: size),
+                : (firebasePhotoUrl != null
+                      ? CachedNetworkImage(
+                          imageUrl: firebasePhotoUrl,
+                          fit: BoxFit.cover,
+                          placeholder: (_, _) => EmptyUserAvatar(size: size),
+                          errorWidget: (_, _, _) => EmptyUserAvatar(size: size),
+                        )
+                      : EmptyUserAvatar(size: size)),
           ),
         );
       },

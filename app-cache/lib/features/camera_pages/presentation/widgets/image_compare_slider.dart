@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:century_ai/features/camera_pages/presentation/widgets/persisted_network_image.dart';
 import 'package:flutter/material.dart';
 
 class ImageCompareSlider extends StatefulWidget {
@@ -51,13 +52,15 @@ class _ImageCompareSliderState extends State<ImageCompareSlider> {
       return Image.file(source, width: width, height: height, fit: BoxFit.contain, gaplessPlayback: true);
     } else if (source is String) {
       if (forceNetwork || source.startsWith('http')) {
-        return Image.network(
-          source,
+        return PersistedNetworkImage(
+          imageUrl: source,
           width: width,
           height: height,
           fit: BoxFit.contain,
-          gaplessPlayback: true,
-          errorBuilder: (context, error, stackTrace) => Container(
+          backgroundColor: const Color(0xFFF5F5F5),
+          errorWidget: Container(
+            width: width,
+            height: height,
             color: Colors.grey[200],
             child: const Icon(Icons.error_outline),
           ),
